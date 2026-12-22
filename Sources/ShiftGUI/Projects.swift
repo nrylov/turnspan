@@ -5,33 +5,58 @@ import SwiftUI
 struct ProjectInput: View {
     @ObservedObject var model: Dashboard
     @Binding var path: String
+    var compact = false
     @State private var browsing = false
 
     var body: some View {
-        HStack(spacing: 7) {
-            TextField("Project folder on \(model.hostName)", text: $path)
-                .textFieldStyle(.roundedBorder).help(path)
-            if !model.deck.projects.isEmpty {
-                Menu("Projects") {
-                    ForEach(model.deck.projects.prefix(24)) { project in
-                        Button(project.name + "  ·  " + (project.path as NSString).deletingLastPathComponent) {
-                            path = project.path
-                        }
+        Group {
+            if compact {
+                Menu {
+                    recentProjects
+                    if !model.deck.projects.isEmpty { Divider() }
+                    Button("Browse folders…") { browse() }
+                } label: {
+                    Label(path.isEmpty ? "Choose project" : (path as NSString).lastPathComponent, systemImage: "folder")
+                        .lineLimit(1)
+                }
+                .fixedSize()
+                .help(path.isEmpty ? "Choose a folder on \(model.hostName)" : path)
+            } else {
+                HStack(spacing: 7) {
+                    TextField("Project folder on \(model.hostName)", text: $path)
+                        .textFieldStyle(.roundedBorder).help(path)
+                    if !model.deck.projects.isEmpty {
+                        Menu("Projects") { recentProjects }.fixedSize()
                     }
-                }.fixedSize()
-            }
-            Button("Choose…") {
-                if model.remote != nil {
-                    browsing = true
-                } else {
-                    let panel = NSOpenPanel()
-                    panel.canChooseDirectories = true
-                    panel.canChooseFiles = false
-                    if panel.runModal() == .OK, let folder = panel.url { choose(folder.path) }
+                    Button("Choose…") { browse() }
                 }
             }
-        }.sheet(isPresented: $browsing) {
+        }
+        .sheet(isPresented: $browsing) {
             HostFilePicker(host: model.host, hostName: model.hostName, initialPath: path, mode: .directory, choose: choose)
+        }
+    }
+
+    private var recentProjects: some View {
+        ForEach(model.deck.projects.prefix(24)) { project in
+            Button {
+                path = project.path
+            } label: {
+                Label(project.name + "  ·  " + (project.path as NSString).deletingLastPathComponent,
+                      systemImage: project.path == path ? "checkmark" : "folder")
+            }
+        }
+    }
+
+    private func browse() {
+        if model.remote != nil {
+            browsing = true
+        } else {
+            let panel = NSOpenPanel()
+            panel.canChooseDirectories = true
+            panel.canChooseFiles = false
+            if !path.isEmpty { panel.directoryURL = URL(fileURLWithPath: path, isDirectory: true) }
+            if panel.runModal() == .OK, let folder = panel.url { choose(folder.path) }
         }
     }
 

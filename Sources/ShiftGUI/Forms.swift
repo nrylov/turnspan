@@ -28,7 +28,10 @@ struct Compose: View {
     let initialProject: String
     let rotating: Bool
     let leadGoal: String?
+    let coordinate: (String, String) -> Void
     let dismiss: () -> Void
+    @FocusState private var promptFocused: Bool
+    @State private var showOptions = false
     @State private var role: Role = .implementer
     @State private var author: Provider?
     @State private var title = ""
@@ -48,6 +51,18 @@ struct Compose: View {
     @State private var error: String?
     @State private var copied = false
 
+    private var direct: Bool { prior == nil && queuedTask == nil && leadGoal == nil && !rotating }
+
+    private var accountPreferenceKey: String {
+        "newSessionAccount." + (model.remote?.destination ?? "local")
+    }
+
+    private var eligibleAccounts: [Account] {
+        model.deck.accounts.filter {
+            $0.enabled && $0.provider != excludedAuthor && (!rotating || $0.id != prior?.account.id)
+        }
+    }
+
     private var recommendation: Route? {
         if !rotating, let queuedTask, role == queuedTask.role, author == nil {
             return model.deck.taskAssignments()[queuedTask.id]
@@ -61,9 +76,8 @@ struct Compose: View {
     }
 
     private var account: Account? {
-        choice.isEmpty ? recommendation?.account : model.deck.accounts.first {
-            $0.id == choice && $0.enabled && $0.provider != excludedAuthor && (!rotating || $0.id != prior?.account.id)
-        }
+        if direct || !choice.isEmpty { return eligibleAccounts.first { $0.id == choice } }
+        return recommendation?.account
     }
 
     private var prompt: String {
@@ -81,106 +95,76 @@ struct Compose: View {
 
     private var inTurnspan: Bool { supportsTurnspan && (surface == "in-app" || surface == "preferred") }
 
+    private var usesProfileLauncher: Bool { account?.desktopAppPath?.isEmpty == false }
+
     private var desktop: Bool {
         guard let account else { return false }
         return !inTurnspan && account.supportsDesktop && surface != "terminal"
             && (surface == "desktop" || (!options.isConfigured
-                && (account.configDirectory.isEmpty || desktopApp != nil)))
+                && (account.configDirectory.isEmpty || usesProfileLauncher)))
     }
 
+    private var screenTitle: String {
+        if rotating { return "Rotate task" }
+        if prior != nil { return "Hand off work" }
+        return leadGoal == nil ? "New session" : "Start a lead session"
+    }
+
+    private var actionTitle: String {
+        if working { return "Opening…" }
+        if account == nil { return "Start session" }
+        if desktop { return "Open desktop draft" }
+        if !inTurnspan { return "Start in Terminal" }
+        if leadGoal != nil { return "Start lead session" }
+        return direct ? "Start session" : "Open session draft"
+    }
+
+    private var hasPrompt: Bool { !prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                Button(action: dismiss) { Label("Back", systemImage: "chevron.left") }
-                    .keyboardShortcut(.cancelAction)
-                heading(rotating ? "Rotate task" : prior == nil ? (leadGoal == nil ? "New session" : "Start a lead session") : "Hand off work",
-                        prior.map { "From \($0.title) · \($0.account.name)" }
-                        ?? "Choose an agent and workspace, then describe what you want done.")
-                TextField("Task title", text: $title).textFieldStyle(.roundedBorder)
-                ProjectInput(model: model, path: $folder).disabled(rotating)
-                HStack {
-                    Picker("Role", selection: $role) {
-                        ForEach(Role.allCases) { Text($0.rawValue).tag($0) }
-                    }.fixedSize().disabled(rotating)
-                    if role == .reviewer && !rotating {
-                        Picker("Author", selection: $author) {
-                            Text("Any provider").tag(nil as Provider?)
-                            ForEach(Provider.allCases, id: \.self) { Text($0.name).tag(Optional($0)) }
-                        }
-                    }
-                    Spacer()
-                    if prior != nil && !rotating { Toggle("Switch now", isOn: $forceSwitch).toggleStyle(.switch) }
-                }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(prior == nil ? "Prompt" : "Next task").font(.subheadline.weight(.semibold))
-                    TextEditor(text: $task).font(.body).frame(minHeight: 112, idealHeight: 146, maxHeight: 210).padding(6)
-                        .background(panel, in: RoundedRectangle(cornerRadius: 10))
-                        .accessibilityLabel(prior == nil ? "Prompt" : "Next task")
-                }
-                DisclosureGroup("Handoff notes", isExpanded: $showHandoff) {
+        GeometryReader { geometry in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) {
                     HStack {
+                        Button(action: dismiss) { Label("Back", systemImage: "chevron.left") }
+                            .keyboardShortcut(.cancelAction)
                         Spacer()
-                        Button("Copy wrap-up request") {
-                            copy("Write a concise Markdown handoff covering these sections. Include exact file paths, decisions, verification results, and the first pending step.\n\n" + Continuation.template)
-                        }
-                        Button("Load Markdown…") {
-                            if model.remote != nil { browsingNotes = true; return }
-                            let picker = NSOpenPanel()
-                            picker.allowedContentTypes = [.plainText, UTType(filenameExtension: "md") ?? .plainText]
-                            if picker.runModal() == .OK, let url = picker.url {
-                                do { notes = try Continuation.readNotes(at: url); notesFile = url }
-                                catch { self.error = error.localizedDescription }
+                        if direct {
+                            Button { coordinate(task, folder) } label: {
+                                Label("Coordinator", systemImage: "point.3.connected.trianglepath.dotted")
                             }
+                            .help("Run a long goal with a lead agent or delegate across accounts")
                         }
                     }
-                    TextEditor(text: $notes).font(.system(.body, design: .monospaced)).frame(height: 92).padding(3)
-                        .background(ink, in: RoundedRectangle(cornerRadius: 7))
-                    if let notesFile {
-                        Text("Loaded from \(notesFile.lastPathComponent)").font(.caption).foregroundStyle(muted)
-                            .help(notesFile.path)
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(muted)
+                    .padding(.bottom, 12)
+
+                    Text(screenTitle).font(.system(size: 30, weight: .semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    if let prior {
+                        Text("From \(prior.title) · \(prior.account.name)").foregroundStyle(muted)
                     }
-                }
-                HStack {
-                    Picker("Account", selection: $choice) {
-                        Text(recommendation.map { "Auto · \($0.account.name)" } ?? "Auto · no eligible reading").tag("")
-                        ForEach(model.deck.accounts.filter { $0.enabled && $0.provider != excludedAuthor && (!rotating || $0.id != prior?.account.id) }) {
-                            Text($0.name).tag($0.id)
-                        }
+                    ProjectInput(model: model, path: $folder, compact: true).disabled(rotating)
+                    composer
+                    if desktop, let account {
+                        Text(detail(account)).font(.caption).foregroundStyle(muted)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Picker("Open in", selection: $surface) {
-                        Text("Preferred").tag("preferred")
-                        if supportsTurnspan { Text("Turnspan").tag("in-app") }
-                        if account?.supportsDesktop == true {
-                            Text("Desktop").tag("desktop")
-                        }
-                        Text("Terminal").tag("terminal")
-                    }.fixedSize()
+                    if let error { Text(error).foregroundStyle(.orange).font(.callout) }
+                    if showOptions { advancedOptions }
                 }
-                if let account {
-                    AgentModelPicker(account: account, demo: model.demo, host: model.host, modelID: $modelID, effort: $effort)
-                        .id(account.id)
-                }
-                if let account {
-                    Text(detail(account)).font(.caption).foregroundStyle(muted).fixedSize(horizontal: false, vertical: true)
-                }
-                if let error { Text(error).foregroundStyle(.orange).font(.caption) }
-                HStack {
-                    Button("Cancel", role: .cancel) { dismiss() }
-                    Spacer()
-                    Button(copied ? "Copied" : "Copy prompt") { copy(prompt); copied = true }
-                        .disabled(task.isEmpty && notes.isEmpty)
-                    Button(working ? "Opening…" : inTurnspan ? (leadGoal == nil ? "Open in Turnspan" : "Start lead session") : desktop ? "Open desktop draft" : "Start in Terminal") { launch() }
-                        .buttonStyle(DeckPrimaryButton())
-                        .disabled(account == nil || working || folder.isEmpty || (!inTurnspan && task.isEmpty && notes.isEmpty))
-                }
+                .frame(maxWidth: 720, alignment: .leading)
+                .padding(.horizontal, 28)
+                .padding(.vertical, 28)
+                .safeAreaPadding(.top, direct ? min(max((geometry.size.height - 530) * 0.35, 0), 72) : 0)
+                .frame(maxWidth: .infinity)
+                .disabled(working)
             }
-            .frame(maxWidth: 780, alignment: .leading)
-            .padding(28)
-            .frame(maxWidth: .infinity)
-            .disabled(working)
         }
         .background(ink)
         .onAppear {
+            showOptions = !direct
             if let prior {
                 role = prior.role
                 title = prior.title
@@ -198,6 +182,15 @@ struct Compose: View {
                 role = queuedTask.role
             } else {
                 folder = initialProject
+                if direct {
+                    let previous = UserDefaults.standard.string(forKey: accountPreferenceKey)
+                    if let previous, eligibleAccounts.contains(where: { $0.id == previous }) {
+                        choice = previous
+                    } else if eligibleAccounts.count == 1 {
+                        choice = eligibleAccounts[0].id
+                    }
+                    promptFocused = true
+                }
                 if let leadGoal {
                     role = .coordinator
                     title = String(leadGoal.split(whereSeparator: \.isNewline).first?.prefix(100) ?? "")
@@ -215,7 +208,8 @@ struct Compose: View {
         .task(id: account?.id) {
             desktopApp = nil
             if let account {
-                desktopApp = try? await model.host.call(.desktopApp(account), as: String?.self)
+                let path = try? await model.host.call(.desktopApp(account), as: String?.self)
+                if !Task.isCancelled { desktopApp = path }
             }
         }
         .sheet(isPresented: $browsingNotes) {
@@ -228,12 +222,12 @@ struct Compose: View {
                 }
             }
         }
-            .onChange(of: role) { _, newRole in
-            choice = ""
+        .onChange(of: role) { _, newRole in
+            if !direct { choice = "" }
             if newRole == .reviewer && queuedTask == nil { author = prior?.account.provider ?? model.deck.route(.implementer)?.account.provider }
         }
-            .onChange(of: author) { _, _ in choice = "" }
-            .onChange(of: account?.provider) { previous, next in
+        .onChange(of: author) { _, _ in if !direct { choice = "" } }
+        .onChange(of: account?.provider) { previous, next in
                 if (surface == "in-app" && !supportsTurnspan) || (surface == "desktop" && next?.desktop != true) {
                     surface = "preferred"
                 }
@@ -242,7 +236,136 @@ struct Compose: View {
                     effort = nil
                 }
             }
-            .onChange(of: forceSwitch) { _, _ in choice = "" }
+        .onChange(of: forceSwitch) { _, _ in choice = "" }
+    }
+
+    private var composer: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                TextEditor(text: $task)
+                    .font(.body)
+                    .scrollContentBackground(.hidden)
+                    .focused($promptFocused)
+                    .accessibilityLabel(prior == nil ? "Prompt" : "Next task")
+                if task.isEmpty {
+                    Text(prior == nil ? "Describe what you want to do…" : "What should the next session do?")
+                        .foregroundStyle(muted)
+                        .padding(.leading, 5)
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            .frame(height: direct ? 108 : 126)
+            .padding(13)
+            Divider().overlay(rule)
+            HStack(spacing: 10) {
+                Picker("Account", selection: $choice) {
+                    if direct {
+                        Text("Choose account").tag("")
+                    } else {
+                        Text(recommendation.map { "Auto · \($0.account.name)" } ?? "Auto · no eligible account").tag("")
+                    }
+                    ForEach(eligibleAccounts) { Text($0.name).tag($0.id) }
+                }
+                .labelsHidden()
+                .frame(maxWidth: 218, alignment: .leading)
+                .help("Subscription account used for this session")
+
+                Button {
+                    withAnimation(.easeInOut(duration: 0.15)) { showOptions.toggle() }
+                } label: {
+                    Label(showOptions ? "Hide options" : "Options", systemImage: "slider.horizontal.3")
+                }
+                .buttonStyle(.borderless)
+                .help("Model, effort, launch location, and handoff notes")
+
+                Spacer(minLength: 6)
+                Button(actionTitle, systemImage: desktop ? "arrow.up.right" : "arrow.up") { launch() }
+                    .buttonStyle(DeckPrimaryButton())
+                    .keyboardShortcut(.return, modifiers: .command)
+                    .disabled(account == nil || working || folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                              || (!hasPrompt && (direct || !inTurnspan)))
+            }
+            .padding(10)
+        }
+        .background(panel, in: RoundedRectangle(cornerRadius: 13))
+        .overlay { RoundedRectangle(cornerRadius: 13).strokeBorder(promptFocused ? mint.opacity(0.35) : rule, lineWidth: 1).allowsHitTesting(false) }
+    }
+
+    private var advancedOptions: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            TextField("Session title (optional)", text: $title).textFieldStyle(.roundedBorder)
+                .accessibilityLabel("Session title")
+            HStack(spacing: 14) {
+                if !direct {
+                    Picker("Role", selection: $role) {
+                        ForEach(Role.allCases) { Text($0.rawValue).tag($0) }
+                    }.fixedSize().disabled(rotating)
+                    if role == .reviewer && !rotating {
+                        Picker("Author", selection: $author) {
+                            Text("Any provider").tag(nil as Provider?)
+                            ForEach(Provider.allCases, id: \.self) { Text($0.name).tag(Optional($0)) }
+                        }
+                    }
+                }
+                Picker("Open in", selection: $surface) {
+                    Text("Preferred").tag("preferred")
+                    if supportsTurnspan { Text("Turnspan").tag("in-app") }
+                    if account?.supportsDesktop == true { Text("Desktop").tag("desktop") }
+                    Text("Terminal").tag("terminal")
+                }.fixedSize()
+                Spacer()
+                if prior != nil && !rotating { Toggle("Switch now", isOn: $forceSwitch).toggleStyle(.switch) }
+            }
+            if let account {
+                AgentModelPicker(account: account, demo: model.demo, host: model.host, modelID: $modelID, effort: $effort)
+                    .id(account.id)
+            }
+            if let account, !desktop, !direct || options.isConfigured {
+                let description = detail(account)
+                if !description.isEmpty {
+                    Text(description).font(.caption).foregroundStyle(muted)
+                }
+            }
+            handoffOptions
+            HStack {
+                Button(copied ? "Copied" : "Copy prompt") { copy(prompt); copied = true }
+                    .disabled(task.isEmpty && notes.isEmpty)
+                if direct && inTurnspan {
+                    Button("Open blank session") { launch() }
+                        .disabled(hasPrompt || working || folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .padding(14)
+        .background(panel, in: RoundedRectangle(cornerRadius: 11))
+    }
+
+    private var handoffOptions: some View {
+        DisclosureGroup("Handoff notes", isExpanded: $showHandoff) {
+            HStack {
+                Spacer()
+                Button("Copy wrap-up request") {
+                    copy("Write a concise Markdown handoff covering these sections. Include exact file paths, decisions, verification results, and the first pending step.\n\n" + Continuation.template)
+                }
+                Button("Load Markdown…") {
+                    if model.remote != nil { browsingNotes = true; return }
+                    let picker = NSOpenPanel()
+                    picker.allowedContentTypes = [.plainText, UTType(filenameExtension: "md") ?? .plainText]
+                    if picker.runModal() == .OK, let url = picker.url {
+                        do { notes = try Continuation.readNotes(at: url); notesFile = url }
+                        catch { self.error = error.localizedDescription }
+                    }
+                }
+            }
+            TextEditor(text: $notes).font(.system(.body, design: .monospaced)).frame(height: 92).padding(3)
+                .accessibilityLabel("Handoff notes")
+                .background(ink, in: RoundedRectangle(cornerRadius: 7))
+            if let notesFile {
+                Text("Loaded from \(notesFile.lastPathComponent)").font(.caption).foregroundStyle(muted)
+                    .help(notesFile.path)
+            }
+        }
     }
 
     private func findNotes() async {
@@ -253,18 +376,18 @@ struct Compose: View {
     }
 
     private func detail(_ account: Account) -> String {
-        var notes = [choice.isEmpty ? recommendation?.reason ?? "" : "Manual account selection"]
+        var notes = direct ? [] : [choice.isEmpty ? recommendation?.reason ?? "" : "Manual account selection"]
         if inTurnspan {
-            notes.append("Review the draft and send it in Turnspan.")
+            if !direct && leadGoal == nil { notes.append("Review the draft and send it in Turnspan.") }
         } else if desktop {
             notes.append("Confirm the signed-in account in the provider app.")
-            if options.isConfigured { notes.append("Set the requested model and effort in the desktop composer before sending.") }
+            if options.isConfigured { notes.append("Set the selected model and effort in the desktop composer.") }
             if let desktopApp {
                 notes.append("Opens \(URL(fileURLWithPath: desktopApp).deletingPathExtension().lastPathComponent). Select the workspace in its Code tab.")
             } else if account.provider == .antigravity {
                 notes.append("Select the workspace in Antigravity.")
             }
-            if usesClipboard(account) {
+            if usesClipboard {
                 notes.append(model.remote == nil ? "The prompt will be copied for you to paste."
                     : "The prompt will be copied to the host’s clipboard.")
             }
@@ -276,8 +399,10 @@ struct Compose: View {
         return notes.filter { !$0.isEmpty }.joined(separator: "  ")
     }
 
-    private func usesClipboard(_ account: Account) -> Bool {
-        desktop && (desktopApp != nil || prompt.utf8.count > 7_000)
+    private var outgoingPrompt: String { direct ? prompt : "Role: \(role.rawValue)\n\n" + prompt }
+
+    private var usesClipboard: Bool {
+        desktop && (usesProfileLauncher || prompt.utf8.count > 7_000)
     }
 
     private func copy(_ text: String) {
@@ -288,6 +413,12 @@ struct Compose: View {
     private func launch() {
         guard let account, !working else { return }
         if model.demo { error = "Switch to live data to launch a real session."; return }
+        let inTurnspan = inTurnspan
+        let desktop = desktop
+        let clipboard = usesClipboard
+        let prompt = prompt
+        let outgoingPrompt = outgoingPrompt
+        let hasPrompt = hasPrompt
         working = true
         error = nil
         Task {
@@ -307,7 +438,6 @@ struct Compose: View {
                     claimed = true
                 }
                 let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
-                let clipboard = usesClipboard(account)
                 let firstWords = String(task.split(whereSeparator: \.isWhitespace).prefix(9).joined(separator: " ").prefix(100))
                 let sessionName = name.isEmpty ? (firstWords.isEmpty ? "Untitled session" : firstWords) : name
                 let session: Handoff
@@ -317,7 +447,7 @@ struct Compose: View {
                     _ = try options.arguments(for: account.provider, prompt: prompt)
                     var record = Handoff(account: account, role: role, title: sessionName, directory: path, desktop: false)
                     record.options = options
-                    let draft = prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : "Role: \(role.rawValue)\n\n" + prompt
+                    let draft = hasPrompt ? outgoingPrompt : ""
                     if account.provider == .muse {
                         record.sessionID = MuseClient.newID()
                         record.attachInTerminal = true
@@ -328,10 +458,10 @@ struct Compose: View {
                     }
                 } else {
                     session = try await model.host.call(.launch(account, role, title: sessionName, prompt: prompt,
-                        directory: folder, desktop: desktop, pasteManually: clipboard, options: options))
+                        directory: folder, desktop: desktop, pasteManually: clipboard, options: options, plainPrompt: direct ? true : nil))
                 }
                 opened = true
-                if clipboard && model.remote == nil { copy("Role: \(role.rawValue)\n\n" + prompt) }
+                if clipboard && model.remote == nil { copy(outgoingPrompt) }
                 try await model.write { deck in
                     deck.remember(session.directory)
                     deck.handoffs.append(session)
@@ -348,8 +478,10 @@ struct Compose: View {
                         }
                     }
                 }
-                if inTurnspan && leadGoal != nil { model.sendInitialPrompt(session) }
-                model.notice = clipboard ? "Prompt copied" : desktop || (inTurnspan && leadGoal == nil) ? "Session draft opened" : "Session opened"
+                if direct { UserDefaults.standard.set(account.id, forKey: accountPreferenceKey) }
+                let send = inTurnspan && hasPrompt && (leadGoal != nil || direct)
+                if send { model.sendInitialPrompt(session) }
+                model.notice = clipboard ? "Prompt copied" : desktop || (inTurnspan && !send && hasPrompt) ? "Session draft opened" : "Session opened"
                 dismiss()
             } catch {
                 if claimed && !opened, let queuedTask {

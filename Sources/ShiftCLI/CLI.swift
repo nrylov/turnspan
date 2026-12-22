@@ -10,6 +10,8 @@ Usage
   turnspan analytics [--days N] [--json]   Compare recorded usage and outcomes
   turnspan refresh [--if-due]  Poll installed subscription CLIs
   turnspan pin TITLE URL [--account ID]   Save a provider session link
+  turnspan accounts           List enabled account IDs
+  turnspan mcp --account ID   Share session status over local MCP
   turnspan sessions [--scan]   List recent sessions and saved links
   turnspan inspect ID [--messages]   Inspect a locally discovered session
   turnspan cutoff ID PERCENT    Update a subscription cutoff
@@ -100,6 +102,12 @@ struct CLI {
                 deck.handoffs.append(entry)
             }
             print("Bookmarked \(clean(arguments[1])).")
+        case "accounts":
+            for account in try store.read().accounts where account.enabled {
+                print("\(clean(account.id))  ·  \(clean(account.name))")
+            }
+        case "mcp":
+            try SessionMCP(store: store, arguments: Array(arguments.dropFirst())).run()
         case "sessions":
             let deck = if arguments.contains("--scan") { try await store.refreshSessions() } else { try store.read() }
             for session in deck.handoffs.reversed() {

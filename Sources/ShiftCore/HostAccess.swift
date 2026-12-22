@@ -143,7 +143,7 @@ public enum HostOperation: Codable, Sendable {
     case handoff(String)
     case readNotes(String)
     case launch(Account, Role, title: String, prompt: String, directory: String, desktop: Bool,
-                pasteManually: Bool, options: SessionOptions)
+                pasteManually: Bool, options: SessionOptions, plainPrompt: Bool? = nil)
     case reopen(Handoff)
     case signIn(Account, email: String?)
     case claudeStatus(Account, primary: Account?)
@@ -257,13 +257,13 @@ public struct HostAccess: Sendable {
         case .readNotes(let path):
             let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
             return try encoder.encode(Continuation.readNotes(at: url))
-        case let .launch(account, role, title, prompt, directory, desktop, pasteManually, options):
+        case let .launch(account, role, title, prompt, directory, desktop, pasteManually, options, plainPrompt):
             let session = try await Launch.start(account: account, role: role, title: title, prompt: prompt,
-                directory: directory, desktop: desktop, pasteManually: pasteManually, options: options)
+                directory: directory, desktop: desktop, pasteManually: pasteManually, options: options, plainPrompt: plainPrompt == true)
             if receivesRemoteLaunches && pasteManually {
                 await MainActor.run {
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString("Role: \(role.rawValue)\n\n\(prompt)", forType: .string)
+                    NSPasteboard.general.setString(plainPrompt == true ? prompt : "Role: \(role.rawValue)\n\n\(prompt)", forType: .string)
                 }
             }
             return try encoder.encode(session)

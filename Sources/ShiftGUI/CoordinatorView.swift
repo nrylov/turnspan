@@ -5,6 +5,8 @@ import SwiftUI
 struct CoordinatorView: View {
     @ObservedObject var model: Dashboard
     @Binding var project: String
+    @Binding var workspace: String
+    @Binding var goal: String
     let open: (DevelopmentTask) -> Void
     let rotate: (DevelopmentTask, Handoff) -> Void
     let lead: (String, String) -> Void
@@ -15,8 +17,7 @@ struct CoordinatorView: View {
     }
 
     @State private var runMode: RunMode = .lead
-    @State private var workspace = ""
-    @State private var goal = ""
+
     @State private var add = false
     @State private var plan = false
     @State private var settings = false

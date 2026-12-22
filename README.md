@@ -44,7 +44,9 @@ Open a conversation to see messages, commands, and edits in one timeline. Expand
 
 ## Start a development session
 
-Choose **New session** for a coding task in any project. Pick a recent project or add a folder, choose a subscription manually or use the recommended account, and enter a prompt. The account-specific **Model** dropdown includes the provider default, known or discovered models, and **Custom model…** for exact IDs. Model and effort selections apply directly when Turnspan starts the provider CLI. A desktop draft opens in the provider composer, where you can choose model and effort before sending. **Preferred** opens the conversation in Turnspan for Codex, Muse, and Antigravity CLI. The Desktop and Terminal choices still use the provider client.
+Choose **New session**, pick a project and subscription account, then write the prompt. Turnspan remembers the last account used on each host. **Start session** sends the first message directly in Turnspan for Codex, Muse, Antigravity CLI, and Grok. Claude can open a desktop draft or run in Terminal. A desktop draft is ready for you to review and send in the provider app.
+
+Open **Options** for the session title, model, effort, launch location, and handoff notes. Models include the provider default, known or discovered choices, and **Custom model…** for exact IDs. Choose **Coordinator** to carry your prompt and project into the long-running goal form.
 
 The Studio CLI takes the same settings over SSH:
 
@@ -67,6 +69,23 @@ Use **Planner settings** to select OpenAI, Anthropic, or OpenRouter and save its
 - [OpenAI Responses API](https://platform.openai.com/docs/api-reference/responses/create)
 - [Anthropic Messages API](https://platform.claude.com/docs/en/api/messages/create)
 - [OpenRouter Chat Completions](https://openrouter.ai/docs/api/reference/overview)
+
+## Share session status with an agent
+
+In an MCP client, add a stdio server using the absolute path to Turnspan's CLI. Run `turnspan accounts` to find the account IDs you want to share. For an app bundle, the CLI is at `Turnspan.app/Contents/Helpers/turnspan`.
+
+```json
+{
+  "mcpServers": {
+    "turnspan": {
+      "command": "/Applications/Turnspan.app/Contents/Helpers/turnspan",
+      "args": ["mcp", "--account", "codex", "--account", "claude-a"]
+    }
+  }
+}
+```
+
+Use **Scan now** or `turnspan sessions --scan` to refresh the session list. An agent can list the shared accounts' sessions and inspect a session's recorded status, checklist, and recent work. Add `--include-messages` to the server arguments if you also want to let the agent request excerpts from the last six messages. The MCP tools are read-only and return locally available activity. Run the server on the Mac hosting the sessions, using SSH stdio in the MCP client if needed.
 
 ## Continue work at a quota cutoff
 

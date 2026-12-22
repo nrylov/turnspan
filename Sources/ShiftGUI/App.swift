@@ -355,6 +355,8 @@ struct DashboardView: View {
     @State private var project = ""
     @State private var rotation = false
     @State private var leadGoal: String?
+    @State private var coordinatorGoal = ""
+    @State private var coordinatorWorkspace = ""
 
     var body: some View {
         HStack(spacing: 0) {
@@ -389,7 +391,8 @@ struct DashboardView: View {
                             case .analytics: AnalyticsView(model: model)
                             case .sessions: sessions
                             case .coordinator:
-                                CoordinatorView(model: model, project: $project, open: { item in
+                                CoordinatorView(model: model, project: $project, workspace: $coordinatorWorkspace,
+                                                goal: $coordinatorGoal, open: { item in
                                     beginCompose(task: item)
                                 }, rotate: { item, session in
                                     beginCompose(from: session, task: item, rotate: true)
@@ -411,7 +414,13 @@ struct DashboardView: View {
 
                     if compose {
                         Compose(model: model, prior: prior, queuedTask: queuedTask, initialProject: project,
-                                rotating: rotation, leadGoal: leadGoal) {
+                                rotating: rotation, leadGoal: leadGoal, coordinate: { goal, path in
+                                    if !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { coordinatorGoal = goal }
+                                    if !path.isEmpty { coordinatorWorkspace = path }
+                                    compose = false
+                                    model.sessionPage = nil
+                                    page = .coordinator
+                                }) {
                             compose = false
                             model.presentPendingSession()
                         }

@@ -5,7 +5,7 @@ public enum Launch {
     @MainActor
     public static func start(account: Account, role: Role, title: String, prompt: String,
                              directory: String, desktop: Bool, pasteManually: Bool = false,
-                             options: SessionOptions = .init()) async throws -> Handoff {
+                             options: SessionOptions = .init(), plainPrompt: Bool = false) async throws -> Handoff {
         let path = (directory as NSString).expandingTildeInPath
         var isDirectory: ObjCBool = false
         guard path.hasPrefix("/"), FileManager.default.fileExists(atPath: path, isDirectory: &isDirectory),
@@ -16,7 +16,7 @@ public enum Launch {
         let actualDesktop = desktop && account.supportsDesktop
         if !actualDesktop && prompt.utf8.count > 95_000 { throw DeckError("Keep terminal prompts under 95 KB.") }
         var reference = ""
-        let task = "Role: \(role.rawValue)\n\n\(prompt)"
+        let task = plainPrompt ? prompt : "Role: \(role.rawValue)\n\n\(prompt)"
         if actualDesktop, let app = desktopApplication(for: account) {
             let configuration = NSWorkspace.OpenConfiguration()
             configuration.createsNewApplicationInstance = true
