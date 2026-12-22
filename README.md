@@ -46,7 +46,7 @@ Open a conversation to see messages, commands, and edits in one timeline. Expand
 
 ## Start a development session
 
-Choose **New session**, pick a project and subscription account, then write the prompt. Turnspan remembers the last account used on each host. **Start session** sends the first message directly in Turnspan for Codex, Muse, Antigravity CLI, and Grok. Claude can open a desktop draft or run in Terminal. A desktop draft is ready for you to review and send in the provider app.
+Choose **New session**, pick a project and subscription account, then write the prompt. Turnspan remembers the last account used on each host. **Start session** sends the first message directly in Turnspan for Codex, Muse, Antigravity CLI, and Grok. Claude starts a background job using the signed-in Claude Code profile on the selected Mac. Claude Code must already trust the project. An explicit desktop draft opens for review in the provider app and appears in Turnspan after you send it there and scan sessions.
 
 Open **Options** for the session title, model, effort, launch location, and handoff notes. Models include the provider default, known or discovered choices, and **Custom model…** for exact IDs. Choose **Coordinator** to carry your prompt and project into the long-running goal form.
 
@@ -116,11 +116,13 @@ Choose **Workspace → Open in Turnspan** to open a conversation in the main win
 
 - **Codex.** Choose **Turnspan** under **Open in** for a new session, or **Control here** on an existing thread. Send, steer, interrupt, and decide supported command and file approvals from the conversation. Turnspan connects to the local Codex daemon when available. A thread owned by a separate app-server process may require releasing it in that client first. **Queue follow-up** remains available where Codex accepts it.
 - **Antigravity CLI.** Choose **Turnspan** to start an ACP session, or **Control here** to resume a saved CLI conversation after exiting it in the original terminal. Stream replies, stop the turn, and decide tool permissions. Desktop conversations link back to Antigravity.
-- **Claude.** Send follow-ups to a Cloud or Remote Control session when Turnspan can identify its provider session ID. The CLI profile must match the account. Local desktop sessions and approvals use the native app.
+- **Claude.** Turnspan reads the transcript and queues follow-ups to running Claude Code jobs it launched. Open the job in Terminal if it needs an approval. For an existing Claude Desktop conversation, Turnspan can send to the same session when Remote Control exposes its session ID and the selected CLI profile matches. Desktop sessions without Remote Control can be read from their local transcript.
 - **Grok.** Open or resume a CLI conversation using **Turnspan** or **Control here**. Use the in-app composer, tool approvals and stop control. Image attachments are available when the server advertises them.
 
 Use `turnspan inspect ID` in an SSH shell to see activity, or add `--messages` for recent transcript text.
 
+- [Claude Code background agents and permissions](https://code.claude.com/docs/en/agent-view)
+- [Claude Code Remote Control](https://code.claude.com/docs/en/remote-control)
 - [Codex App Server](https://learn.chatgpt.com/docs/app-server)
 - [Antigravity Agent Client Protocol](https://antigravity.google/docs/ide/extensions/acp/)
 

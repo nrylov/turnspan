@@ -907,8 +907,10 @@ struct DashboardView: View {
             return Sessions.identity(accountID: account.id, reference: saved.sessionID) == recent.id
         }
         var record = recent.handoff(for: account, reference: bookmark?.sessionID)
-        if let bookmark { record.id = bookmark.id }
-        else if let id = Self.providerThreadID(recent.reference) { record.id = id }
+        if let bookmark {
+            record.id = bookmark.id
+            record.claudeBackgroundJob = bookmark.claudeBackgroundJob
+        } else if let id = Self.providerThreadID(recent.reference) { record.id = id }
         return record
     }
 
@@ -934,7 +936,10 @@ struct DashboardView: View {
         } ?? false
         return HStack(spacing: 2) {
             Button {
-                if session.sessionID.isEmpty { reference = session }
+                if session.sessionID.isEmpty && session.desktop {
+                    model.notice = "This is a desktop draft. Send it in the provider, then scan Sessions."
+                    Task { await model.scan() }
+                } else if session.sessionID.isEmpty { reference = session }
                 else { openSession(session) }
             } label: {
                 VStack(alignment: .leading, spacing: 3) {
@@ -944,7 +949,7 @@ struct DashboardView: View {
                             .lineLimit(1)
                         Spacer(minLength: 2)
                         if session.sessionID.isEmpty {
-                            Text("Add link or ID").foregroundStyle(mint)
+                            Text(session.desktop ? "Desktop draft" : "Add link or ID").foregroundStyle(mint)
                         } else {
                             Text(session.date, style: .relative).lineLimit(1)
                         }
@@ -955,7 +960,7 @@ struct DashboardView: View {
             }
             .buttonStyle(WorkspaceRowButton(selected: selected))
             .help([session.title, session.account.name, session.directory, session.date.formatted()].filter { !$0.isEmpty }.joined(separator: " · "))
-            .accessibilityHint(session.sessionID.isEmpty ? "Add link or ID" : "Open in Turnspan")
+            .accessibilityHint(session.sessionID.isEmpty ? (session.desktop ? "Scan for the provider session" : "Add link or ID") : "Open in Turnspan")
             Menu {
                 Button("Handoff…") { beginCompose(from: session) }
                 if !session.sessionID.isEmpty {

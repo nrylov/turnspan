@@ -18,6 +18,7 @@ struct ShiftCoreTests {
         try checks.testDesktopSessionMetadataAndWorkspaceHandoff()
         try checks.testSecondaryClaudeOwnsDesktopTranscriptsInDefaultCLIProfile()
         try checks.testSessionActivityAndReplyTargets()
+        try checks.testClaudeBackgroundIdentityAndFollowUp()
         try checks.testAntigravityDesktopDatabase()
         try checks.testManualSessionOptions()
         try checks.testCoordinatorAssignmentsAndBatches()
@@ -33,7 +34,7 @@ struct ShiftCoreTests {
         try checks.testGitClaudeAttribution()
         try checks.testTaskRotationPreservesDependencies()
         checks.testSubscriptionLabels()
-        print("28 Turnspan checks passed.")
+        print("29 Turnspan checks passed.")
         let environment = ProcessInfo.processInfo.environment
         if let echo = environment["TURNSPAN_MUSE_ECHO_WRAPPER"] ?? environment["SHIFTDECK_MUSE_ECHO_WRAPPER"] {
             try await checks.testLiveMuseEcho(binary: echo)
@@ -375,6 +376,55 @@ struct ShiftCoreTests {
         let desktopRows = try Sessions.claude(secondary, home: home, inventory: inventory)
         equal(desktopRows.map(\.reference), ["claude://claude.ai/epitaxy/" + desktop])
         equal(desktopRows.map(\.accountID), [secondary.id])
+    }
+
+    func testClaudeBackgroundIdentityAndFollowUp() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let binary = folder.appending(path: "claude-fixture")
+        let providerID = "01234567-89ab-4cde-8123-0123456789ab"
+        let shortID = "acbd1234"
+        let quotedCWD = String(decoding: try JSONEncoder().encode(folder.path), as: UTF8.self)
+        let script = """
+        #!/bin/sh
+        case "$1" in
+          --bg)
+            test "$2" = '--name' && test "$3" = 'Native job' && test "$4" = '--' && test "$5" = 'First prompt' || exit 1
+            printf '%s\n' 'backgrounded · \(shortID) · Native job'
+            ;;
+          agents)
+            test "$2" = '--json' && test "$3" = '--all' || exit 1
+            printf '%s\n' '[{"id":"\(shortID)","sessionId":"\(providerID)","cwd":\(quotedCWD),"kind":"background","state":"working","status":"busy","pid":123}]'
+            ;;
+          --resume)
+            test -t 0 && test "$2" = '\(providerID)' && test "$3" = '--' && test "$4" = 'Follow-up' || exit 1
+            printf '%s\n' 'Sent your prompt to the background session (\(shortID)); opening it…'
+            ;;
+          *) exit 1 ;;
+        esac
+        """
+        try Data(script.utf8).write(to: binary)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
+        var profile = Account.standard(.claude)
+        profile.binary = binary.path
+        let record = Handoff(account: profile, role: .implementer, title: "Native job", directory: folder.path, desktop: false)
+        let session = try ClaudeBackground.start(record, prompt: "First prompt")
+        equal(session.sessionID, providerID)
+        equal(session.claudeBackgroundJob, shortID)
+        equal(ClaudeBackground.job(for: session)?.summary, "Working in Claude Code")
+        try ClaudeBackground.queue("Follow-up", in: session)
+        var mismatched = session
+        mismatched.sessionID = UUID().uuidString
+        check(ClaudeBackground.job(for: mismatched) == nil)
+        for bad in ["/exit", "!echo bad"] {
+            do {
+                try ClaudeBackground.queue(bad, in: session)
+                check(false)
+            } catch {
+                check(error.localizedDescription.contains("plain-text follow-up"))
+            }
+        }
     }
 
     func testSessionActivityAndReplyTargets() throws {

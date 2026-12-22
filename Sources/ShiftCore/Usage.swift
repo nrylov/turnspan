@@ -41,7 +41,7 @@ public enum Commands {
     static func rpc(_ account: Account, arguments: [String], method: String,
                     params: [String: Any], timeout: Double = 12) throws -> [String: Any] {
         let requests: [[String: Any]] = [
-            ["id": 1, "method": "initialize", "params": ["clientInfo": ["name": "turnspan", "version": "0.15.1"]]],
+            ["id": 1, "method": "initialize", "params": ["clientInfo": ["name": "turnspan", "version": "0.16.0"]]],
             ["method": "initialized"],
             ["id": 2, "method": method, "params": params]
         ].map { request in
@@ -62,7 +62,7 @@ public enum Commands {
     }
 
     static func run(_ binary: String, _ arguments: [String], account: Account, input: String = "",
-                    directory: URL? = nil, timeout: Double = 25, acceptOutputOnError: Bool = false,
+                    directory: URL? = nil, timeout: Double = 25, acceptOutputOnError: Bool = false, includeStderr: Bool = false,
                     finished: ((String) -> Bool)? = nil) throws -> String {
         let scratch = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: scratch, withIntermediateDirectories: false,
@@ -82,7 +82,7 @@ public enum Commands {
         process.currentDirectoryURL = directory ?? scratch
         process.environment = environment(account)
         process.standardOutput = output
-        process.standardError = FileHandle.nullDevice
+        process.standardError = includeStderr ? output : FileHandle.nullDevice
         let requestPipe = finished == nil ? nil : Pipe()
         process.standardInput = requestPipe.map { $0 as Any } ?? stdin
         let done = DispatchSemaphore(value: 0)
@@ -130,7 +130,7 @@ public enum Usage {
         switch account.provider {
         case .codex:
             let request = """
-            {"id":1,"method":"initialize","params":{"clientInfo":{"name":"turnspan","version":"0.15.1"}}}
+            {"id":1,"method":"initialize","params":{"clientInfo":{"name":"turnspan","version":"0.16.0"}}}
             {"method":"initialized"}
             {"id":2,"method":"account/rateLimits/read"}
             """

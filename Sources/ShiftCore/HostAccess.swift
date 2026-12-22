@@ -144,6 +144,7 @@ public enum HostOperation: Codable, Sendable {
     case readNotes(String)
     case launch(Account, Role, title: String, prompt: String, directory: String, desktop: Bool,
                 pasteManually: Bool, options: SessionOptions, plainPrompt: Bool? = nil)
+    case startClaude(Handoff, text: String)
     case reopen(Handoff)
     case signIn(Account, email: String?)
     case claudeStatus(Account, primary: Account?)
@@ -267,6 +268,9 @@ public struct HostAccess: Sendable {
                 }
             }
             return try encoder.encode(session)
+        case .startClaude(let session, let text):
+            let launched = try await Task.detached { try ClaudeBackground.start(session, prompt: text) }.value
+            return try encoder.encode(launched)
         case .reopen(let session): try await Launch.reopen(session)
         case .signIn(let account, let email):
             var deck = try store.read()

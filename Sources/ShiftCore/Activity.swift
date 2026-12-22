@@ -79,6 +79,7 @@ public struct SessionActivity: Codable, Sendable {
 public enum SessionReply: Sendable {
     case codex(String)
     case claude(String)
+    case claudeBackground
 }
 
 public struct ActivityReader: Sendable {
@@ -199,12 +200,15 @@ public struct ActivityReader: Sendable {
             throw DeckError("Enter a follow-up under 80 KB for a connected session.")
         }
         let account = session.account
-        let binary = try Commands.binary(account)
         switch reply {
+        case .claudeBackground:
+            try ClaudeBackground.queue(text, in: session)
         case .codex(let id):
+            let binary = try Commands.binary(account)
             do { _ = try Commands.run(binary, ["queue", "--thread", id, "--message=\(text)"], account: account) }
             catch { throw DeckError("Codex didn’t confirm the queue request. Check the native thread before retrying.") }
         case .claude(let id):
+            let binary = try Commands.binary(account)
             let output: String
             do {
                 output = try Commands.run(binary, ["-p", "--cloud", id, "--output-format", "json"],
@@ -241,12 +245,15 @@ public struct ActivityReader: Sendable {
             return Self(session: session, reply: .claude(remote), file: nil, workerDirectory: nil,
                         initialStatus: "Remote session · open Claude for its transcript", antigravityDB: nil)
         }
-        let value = URL(string: session.sessionID)?.lastPathComponent ?? session.sessionID
+        let job = ClaudeBackground.job(for: session)
+        let reference = job?.conversationID ?? session.sessionID
+        let value = URL(string: reference)?.lastPathComponent ?? reference
         let account = session.account
         let index = Sessions.claudeIndex(account, home: home)
         var cliID = identifier(value)
         var remoteID: String?
-        var status: String?
+        var status = job?.summary
+        if status == nil && ClaudeBackground.awaitingConversationID(session) { status = "Waiting for Claude Code to create the transcript" }
         if value.hasPrefix("local_"), identifier(String(value.dropFirst(6))) != nil, let index,
            let matches = FileManager.default.enumerator(at: index, includingPropertiesForKeys: nil,
                                                         options: [.skipsHiddenFiles]) {
@@ -260,7 +267,7 @@ public struct ActivityReader: Sendable {
                 break
             }
         }
-        let reply = remoteID.map(SessionReply.claude)
+        let reply = remoteID.map(SessionReply.claude) ?? (job?.canQueue == true ? .claudeBackground : nil)
         let profile = AccountProfiles.profileKey(account, home: home) ?? home.appending(path: ".claude").path
         let common = home.appending(path: ".claude/projects")
         var roots = [URL(fileURLWithPath: profile).appending(path: "projects")]

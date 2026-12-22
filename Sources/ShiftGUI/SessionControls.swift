@@ -79,7 +79,7 @@ final class SessionControls: ObservableObject {
 
         // Use the existing Codex daemon when available. Its threads retain their live turn.
         // Fall back only if the daemon connection itself is unavailable.
-        if isCodex, account.configDirectory.isEmpty, !new || host.remote != nil {
+        if isCodex, account.configDirectory.isEmpty {
             do {
                 try await initialize(account: account, arguments: ["app-server", "proxy"])
             } catch {
@@ -152,7 +152,7 @@ final class SessionControls: ObservableObject {
         }
         bridge.onEvent = { [weak self] method, params in self?.receive(method, params) }
         bridge.onRequest = { [weak self] method, params, id in self?.receiveRequest(method, params, id) }
-        let info = ["name": "turnspan", "version": "0.15.1"]
+        let info = ["name": "turnspan", "version": "0.16.0"]
         if isCodex {
             _ = try await bridge.request("initialize", ["clientInfo": info], timeout: 8)
             supportsImages = true

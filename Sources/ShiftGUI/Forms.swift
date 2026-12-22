@@ -122,7 +122,7 @@ struct Compose: View {
     private var options: SessionOptions { SessionOptions(model: draft.modelID, effort: draft.effort) }
 
     private var supportsTurnspan: Bool {
-        account.map { [.muse, .codex, .antigravity, .grok].contains($0.provider) } ?? false
+        account.map { [.claude, .muse, .codex, .antigravity, .grok].contains($0.provider) } ?? false
     }
 
     private var inTurnspan: Bool { supportsTurnspan && (draft.surface == "in-app" || draft.surface == "preferred") }
@@ -145,9 +145,10 @@ struct Compose: View {
     private var actionTitle: String {
         if draft.working { return "Opening…" }
         if account == nil { return "Start session" }
-        if desktop { return "Open desktop draft" }
+        if desktop { return "Open in \(account?.provider.name ?? "Desktop")" }
         if !inTurnspan { return "Start in Terminal" }
         if leadGoal != nil { return "Start lead session" }
+        if account?.provider == .claude { return "Start Claude session" }
         return direct ? "Start session" : "Open session draft"
     }
 
@@ -321,7 +322,7 @@ struct Compose: View {
                     .buttonStyle(DeckPrimaryButton())
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(account == nil || draft.working || draft.folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                              || (!hasPrompt && (direct || !inTurnspan)))
+                              || (!hasPrompt && (direct || !inTurnspan || account?.provider == .claude)))
             }
             .padding(10)
         }
@@ -368,7 +369,7 @@ struct Compose: View {
             HStack {
                 Button(copied ? "Copied" : "Copy prompt") { copy(prompt); copied = true }
                     .disabled(draft.task.isEmpty && draft.notes.isEmpty)
-                if direct && inTurnspan {
+                if direct && inTurnspan && account?.provider != .claude {
                     Button("Open blank session") { launch() }
                         .disabled(hasPrompt || draft.working || draft.folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
@@ -417,9 +418,10 @@ struct Compose: View {
     private func detail(_ account: Account) -> String {
         var notes = direct ? [] : [draft.choice.isEmpty ? recommendation?.reason ?? "" : "Manual account selection"]
         if inTurnspan {
-            if !direct && leadGoal == nil { notes.append("Review the draft and send it in Turnspan.") }
+            if account.provider == .claude { notes.append("Runs on this Mac in Claude Code’s background agent.") }
+            else if !direct && leadGoal == nil { notes.append("Review the draft and send it in Turnspan.") }
         } else if desktop {
-            notes.append("Confirm the signed-in account in the provider app.")
+            notes.append("Opens a draft in the provider app. Send it there to create the session.")
             if options.isConfigured { notes.append("Set the selected model and effort in the desktop composer.") }
             if let desktopApp {
                 notes.append("Opens \(URL(fileURLWithPath: desktopApp).deletingPathExtension().lastPathComponent). Select the workspace in its Code tab.")
@@ -492,7 +494,9 @@ struct Compose: View {
                     var record = Handoff(account: account, role: role, title: sessionName, directory: path, desktop: false)
                     record.options = options
                     let initialMessage = hasPrompt ? outgoingPrompt : ""
-                    if account.provider == .muse {
+                    if account.provider == .claude {
+                        session = try await model.host.call(.startClaude(record, text: initialMessage))
+                    } else if account.provider == .muse {
                         record.sessionID = MuseClient.newID()
                         record.attachInTerminal = true
                         try await model.newMuse(record, draft: initialMessage)
@@ -508,7 +512,7 @@ struct Compose: View {
                 if clipboard && model.remote == nil { copy(outgoingPrompt) }
                 try await model.write { deck in
                     deck.remember(session.directory)
-                    deck.handoffs.append(session)
+                    if !desktop || !session.sessionID.isEmpty || queuedTask != nil { deck.handoffs.append(session) }
                     if let queuedTask, rotating {
                         try deck.finishRotation(queuedTask.id, token: rotationToken, session: session)
                     } else if let queuedTask {
@@ -524,8 +528,12 @@ struct Compose: View {
                 }
                 if direct { UserDefaults.standard.set(account.id, forKey: accountPreferenceKey) }
                 let send = inTurnspan && hasPrompt && (leadGoal != nil || direct)
-                if send { model.sendInitialPrompt(session) }
-                model.notice = clipboard ? "Prompt copied" : desktop || (inTurnspan && !send && hasPrompt) ? "Session draft opened" : "Session opened"
+                if send && account.provider != .claude { model.sendInitialPrompt(session) }
+                if desktop {
+                    model.notice = clipboard ? "Desktop draft opened · prompt copied" : "Desktop draft opened · send it to start the session"
+                } else {
+                    model.notice = inTurnspan && !send && hasPrompt && account.provider != .claude ? "Session draft opened" : "Session opened"
+                }
                 finish(inTurnspan ? session : nil)
             } catch {
                 if claimed && openedSession == nil, let queuedTask {

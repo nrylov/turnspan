@@ -88,6 +88,8 @@ struct SessionInspector: View {
 
     private var openLabel: String {
         if controls.host.remote != nil { return "Open on host" }
+        if session.claudeBackgroundJob != nil { return "Open in Terminal" }
+        if session.account.provider == .codex && session.account.configDirectory.isEmpty { return "Open in Codex" }
         if session.account.provider == .claude && Launch.desktopApplication(for: session.account) != nil {
             return "Open profile"
         }
@@ -192,10 +194,16 @@ struct SessionInspector: View {
                     send: { Task { await controls.send() } })
             } else if !connecting || controls.available {
                 if (reader?.reply != nil || remoteCanReply) {
-                    HStack(alignment: .bottom, spacing: 10) {
-                        draftEditor()
-                        Button(sending ? "Sending…" : session.account.provider == .codex ? "Queue follow-up" : "Send follow-up") { send() }
-                            .disabled(sending || draftEmpty)
+                    VStack(alignment: .leading, spacing: 7) {
+                        HStack(alignment: .bottom, spacing: 10) {
+                            draftEditor()
+                            Button(sending ? "Sending…" : queuesFollowUps ? "Queue follow-up" : "Send follow-up") { send() }
+                                .buttonStyle(DeckPrimaryButton())
+                                .keyboardShortcut(.return, modifiers: .command)
+                                .disabled(sending || draftEmpty)
+                        }
+                        Label("Sends to the existing session", systemImage: "arrow.turn.down.right")
+                            .font(.caption2).foregroundStyle(muted)
                     }
                 }
                 if controls.available && !demo {
@@ -215,12 +223,18 @@ struct SessionInspector: View {
                         }.disabled(controls.connecting).buttonStyle(DeckPrimaryButton())
                     }
                 } else if (reader?.reply == nil && !remoteCanReply) {
-                    Text("Use \(openLabel) to send messages and review approvals for this session.")
+                    Text(session.account.provider == .claude && session.desktop
+                         ? "This session can receive follow-ups here when Claude Remote Control is available."
+                         : "Use \(openLabel) to send messages and review approvals for this session.")
                         .font(.caption).foregroundStyle(muted)
                 }
             }
 
         }.padding(15).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var queuesFollowUps: Bool {
+        session.account.provider == .codex || session.claudeBackgroundJob != nil
     }
 
     private var draftEmpty: Bool { controls.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -256,13 +270,14 @@ struct SessionInspector: View {
                 } while !Task.isCancelled
                 return
             }
-            let source = try await Task.detached { try ActivityReader.connect(session) }.value
+            var source = try await Task.detached { try ActivityReader.connect(session) }.value
             guard !Task.isCancelled else { return }
             reader = source
             let interval: Double = session.account.provider == .muse ? 15 : 4
             repeat {
                 do {
-                    let snapshot = try await Task.detached { try source.read() }.value
+                    let currentSource = source
+                    let snapshot = try await Task.detached { try currentSource.read() }.value
                     guard !Task.isCancelled else { return }
                     applySnapshot(snapshot)
                     connecting = false
@@ -272,6 +287,10 @@ struct SessionInspector: View {
                     return
                 }
                 try await Task.sleep(for: .seconds(interval))
+                if session.account.provider == .claude {
+                    source = try await Task.detached { try ActivityReader.connect(session) }.value
+                    reader = source
+                }
             } while !Task.isCancelled
         } catch is CancellationError {
             return
@@ -291,10 +310,9 @@ struct SessionInspector: View {
         Task {
             defer { sending = false }
             do {
-                if let reader { try await Task.detached { try reader.send(text) }.value }
-                else { try await controls.host.perform(.reply(session, text: text)) }
+                try await controls.host.perform(.reply(session, text: text))
                 if controls.draft == text { controls.draft = "" }
-                message = session.account.provider == .codex ? "Follow-up queued." : "Follow-up sent."
+                message = queuesFollowUps ? "Follow-up queued." : "Follow-up sent."
             } catch {
                 problem = error.localizedDescription
             }

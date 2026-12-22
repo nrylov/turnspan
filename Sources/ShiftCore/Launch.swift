@@ -99,6 +99,13 @@ public enum Launch {
         guard !reference.isEmpty, !reference.hasPrefix("-"), !reference.contains("\u{0}") else {
             throw DeckError("Add a saved provider session ID or link.")
         }
+        if account.provider == .claude, let job = handoff.claudeBackgroundJob, ClaudeBackground.validJobID(job) {
+            let current = await Task.detached { ClaudeBackground.job(for: handoff) }.value
+            if current != nil {
+                try await terminal(account, arguments: ["attach", job], path: workspace(handoff))
+                return
+            }
+        }
         switch (account.provider, handoff.desktop) {
         case (.codex, true):
             guard UUID(uuidString: reference) != nil else { throw DeckError("Enter a Codex thread UUID.") }
@@ -130,7 +137,13 @@ public enum Launch {
             }
             try await terminal(account, arguments: [attachable == true ? "attach" : "resume", reference], path: workspace(handoff))
         case (.codex, false):
-            try await terminal(account, arguments: ["resume", reference], path: workspace(handoff))
+            if account.configDirectory.isEmpty, UUID(uuidString: reference) != nil,
+               let url = URL(string: "codex://threads/\(reference)"),
+               NSWorkspace.shared.urlForApplication(toOpen: url) != nil {
+                try open(url)
+            } else {
+                try await terminal(account, arguments: ["resume", reference], path: workspace(handoff))
+            }
         }
     }
 

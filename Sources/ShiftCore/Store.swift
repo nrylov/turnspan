@@ -129,6 +129,23 @@ public struct Store: Sendable {
         let accounts = try discoverAccounts().accounts
         // Claude Desktop can write transcripts into the default CLI profile regardless of the signed-in desktop account.
         let claudeInventory = Sessions.ClaudeDesktopInventory(accounts: accounts)
+        let pending = try read().handoffs.filter(ClaudeBackground.awaitingConversationID)
+        let pendingAccounts = Set(pending.map { $0.account.id })
+        let resolved = await withTaskGroup(of: [UUID: String].self) { group in
+            for account in accounts where account.enabled && pendingAccounts.contains(account.id) {
+                group.addTask {
+                    let jobs = ClaudeBackground.jobs(for: account)
+                    var resolved: [UUID: String] = [:]
+                    for session in pending where session.account.id == account.id {
+                        if let id = ClaudeBackground.job(for: session, in: jobs)?.conversationID { resolved[session.id] = id }
+                    }
+                    return resolved
+                }
+            }
+            var references: [UUID: String] = [:]
+            for await matches in group { references.merge(matches) { current, _ in current } }
+            return references
+        }
         let outcomes = await withTaskGroup(of: (Account, Result<[RecentSession], Error>).self) { group in
             for account in accounts where account.enabled {
                 group.addTask {
@@ -153,6 +170,9 @@ public struct Store: Sendable {
                 case .failure(let error):
                     errors[account.id] = error.localizedDescription
                 }
+            }
+            for index in deck.handoffs.indices where ClaudeBackground.awaitingConversationID(deck.handoffs[index]) {
+                if let id = resolved[deck.handoffs[index].id] { deck.handoffs[index].sessionID = id }
             }
             deck.recentSessions = recents
             deck.sessionErrors = errors
