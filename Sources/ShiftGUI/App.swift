@@ -68,7 +68,7 @@ final class Dashboard: ObservableObject {
     @Published var sessionPage: SessionPage?
     private var museConversations: [String: MuseConversation] = [:]
     private var providerSessions: [String: SessionControls] = [:]
-    private var pendingSession: SessionPage?
+    var drafts: [ComposeDraft.Key: ComposeDraft] = [:]
     private var dispatching = false
 
     init(host: HostAccess = HostAccess(), snapshot: HostSnapshot? = nil) {
@@ -171,19 +171,17 @@ final class Dashboard: ObservableObject {
     }
 
     @discardableResult
-    func newMuse(_ session: Handoff, draft: String, present: Bool = true) async throws -> MuseConversation {
+    func newMuse(_ session: Handoff, draft: String) async throws -> MuseConversation {
         let conversation = MuseConversation(session: session, draft: draft, host: host)
         try await conversation.connect(isNew: true)
         museConversations[session.sessionID.lowercased()] = conversation
-        if present { pendingSession = .muse(conversation) }
         return conversation
     }
 
-    func newProvider(_ session: Handoff, draft: String, present: Bool = true) async throws -> Handoff {
+    func newProvider(_ session: Handoff, draft: String) async throws -> Handoff {
         let controls = SessionControls(session: session, draft: draft, host: host)
         try await controls.connect(new: true)
         providerSessions[sessionKey(controls.session)] = controls
-        if present { pendingSession = .provider(controls) }
         return controls.session
     }
 
@@ -234,10 +232,10 @@ final class Dashboard: ObservableObject {
                 if account.provider == .muse {
                     record.sessionID = MuseClient.newID()
                     record.attachInTerminal = true
-                    try await newMuse(record, draft: draft, present: false)
+                    try await newMuse(record, draft: draft)
                     session = record
                 } else {
-                    session = try await newProvider(record, draft: draft, present: false)
+                    session = try await newProvider(record, draft: draft)
                 }
             } else {
                 session = try await host.call(.launch(account, task.role, title: task.title, prompt: task.prompt,
@@ -256,13 +254,6 @@ final class Dashboard: ObservableObject {
             throw DeckError("The session opened, but Turnspan couldn’t save its record. \(error.localizedDescription)")
         }
         if inApp { sendInitialPrompt(session) }
-    }
-
-    func presentPendingSession() {
-        if let pendingSession {
-            sessionPage = pendingSession
-            self.pendingSession = nil
-        }
     }
 
     private func sessionKey(_ session: Handoff) -> String {
@@ -351,9 +342,7 @@ struct DashboardView: View {
     @ObservedObject var model: Dashboard
     let switchHost: () -> Void
     @State private var page: Page = .sessions
-    @State private var compose = false
-    @State private var prior: Handoff?
-    @State private var queuedTask: DevelopmentTask?
+    @State private var activeDraft: ComposeDraft?
     @State private var bookmark = false
     @State private var editing: Account?
     @State private var manual: Account?
@@ -364,14 +353,12 @@ struct DashboardView: View {
     @State private var sessionAccount = ""
     @State private var project = ""
     @State private var addingProject = false
-    @State private var rotation = false
-    @State private var leadGoal: String?
     @State private var coordinatorGoal = ""
     @State private var coordinatorWorkspace = ""
 
     var body: some View {
         HStack(spacing: 0) {
-            sidebar.disabled(compose)
+            sidebar
             Rectangle().fill(rule).frame(width: 1)
             VStack(spacing: 0) {
                 toolbar
@@ -419,22 +406,26 @@ struct DashboardView: View {
                         .padding(24)
                         .frame(maxWidth: .infinity)
                     }
-                    .allowsHitTesting(model.sessionPage == nil && !compose)
-                    .accessibilityHidden(model.sessionPage != nil || compose)
-                    .opacity(model.sessionPage == nil && !compose ? 1 : 0)
+                    .allowsHitTesting(model.sessionPage == nil && activeDraft == nil)
+                    .accessibilityHidden(model.sessionPage != nil || activeDraft != nil)
+                    .opacity(model.sessionPage == nil && activeDraft == nil ? 1 : 0)
 
-                    if compose {
-                        Compose(model: model, prior: prior, queuedTask: queuedTask, initialProject: project,
-                                rotating: rotation, leadGoal: leadGoal, coordinate: { goal, path in
-                                    if !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { coordinatorGoal = goal }
-                                    if !path.isEmpty { coordinatorWorkspace = path }
-                                    compose = false
-                                    model.sessionPage = nil
-                                    page = .coordinator
-                                }) {
-                            compose = false
-                            model.presentPendingSession()
-                        }
+                    if let draft = activeDraft {
+                        Compose(model: model, draft: draft, coordinate: { goal, path in
+                            if !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { coordinatorGoal = goal }
+                            if !path.isEmpty { coordinatorWorkspace = path }
+                            activeDraft = nil
+                            closeSession()
+                            page = .coordinator
+                        }, back: {
+                            activeDraft = nil
+                        }, finish: { session in
+                            model.drafts[draft.key] = nil
+                            guard activeDraft === draft else { return }
+                            activeDraft = nil
+                            if let session { model.openSession(session) }
+                        })
+                        .id(draft.key)
                         .transition(.opacity)
                     } else if let session = model.sessionPage {
                         Group {
@@ -487,12 +478,19 @@ struct DashboardView: View {
     }
 
     private func beginCompose(from session: Handoff? = nil, task: DevelopmentTask? = nil, rotate: Bool = false, goal: String? = nil) {
-        guard !compose else { return }
-        prior = session
-        queuedTask = task
-        rotation = rotate
-        leadGoal = goal
-        compose = true
+        let key = ComposeDraft.Key(prior: session?.id, task: task?.id, rotating: rotate, leadGoal: goal)
+        if let draft = model.drafts[key] {
+            activeDraft = draft
+        } else {
+            let draft = ComposeDraft(prior: session, queuedTask: task, initialProject: project, key: key)
+            model.drafts[key] = draft
+            activeDraft = draft
+        }
+    }
+
+    private func openSession(_ session: Handoff) {
+        activeDraft = nil
+        model.openSession(session)
     }
 
     private func closeSession() { model.sessionPage = nil }
@@ -551,6 +549,7 @@ struct DashboardView: View {
     }
 
     private func openProject(_ path: String) {
+        activeDraft = nil
         closeSession()
         project = path
         page = .sessions
@@ -559,8 +558,9 @@ struct DashboardView: View {
     }
 
     private func navigationRow(_ item: Page) -> some View {
-        let selected = page == item && (item != .sessions || project.isEmpty)
+        let selected = activeDraft == nil && page == item && (item != .sessions || project.isEmpty)
         return Button {
+            activeDraft = nil
             closeSession()
             page = item
             if item == .sessions { showAllSessions() }
@@ -591,7 +591,7 @@ struct DashboardView: View {
                     groupedSessionRows(group) { recent in
                         if let thread = recentHandoff(recent) {
                             let open = model.sessionPage?.record.id == thread.id
-                            Button { model.openSession(thread) } label: {
+                            Button { openSession(thread) } label: {
                                 HStack(spacing: 7) {
                                     Image(systemName: thread.account.provider.icon).font(.system(size: 9))
                                         .frame(width: 13).foregroundStyle(thread.account.provider.tint)
@@ -615,10 +615,17 @@ struct DashboardView: View {
     var toolbar: some View {
         HStack(spacing: 8) {
             Image(systemName: page.icon).font(.system(size: 12, weight: .medium)).foregroundStyle(muted)
-            Text(page.rawValue).font(.subheadline.weight(.semibold))
-            if compose || model.sessionPage != nil || (page == .sessions && !project.isEmpty) {
+            if activeDraft != nil {
+                Button(page.rawValue) { activeDraft = nil }
+                    .buttonStyle(.borderless)
+                    .font(.subheadline.weight(.semibold))
+                    .help("Back to \(page.rawValue)")
+            } else {
+                Text(page.rawValue).font(.subheadline.weight(.semibold))
+            }
+            if activeDraft != nil || model.sessionPage != nil || (page == .sessions && !project.isEmpty) {
                 Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold)).foregroundStyle(muted)
-                Text(compose ? "Draft" : model.sessionPage != nil ? "Session" : URL(fileURLWithPath: project).lastPathComponent)
+                Text(activeDraft != nil ? "Draft" : model.sessionPage != nil ? "Session" : URL(fileURLWithPath: project).lastPathComponent)
                     .font(.caption).foregroundStyle(muted).lineLimit(1)
             }
             Spacer(minLength: 8)
@@ -626,7 +633,7 @@ struct DashboardView: View {
             Button(action: switchHost) {
                 Label(model.remote == nil ? "This Mac" : model.hostName,
                       systemImage: model.remote == nil ? "desktopcomputer" : "network")
-            }.help("Choose the Mac that runs your sessions").disabled(compose)
+            }.help("Choose the Mac that runs your sessions")
             Button {
                 Task { await model.refresh() }
             } label: {
@@ -836,7 +843,7 @@ struct DashboardView: View {
         return HStack(spacing: 3) {
             Button {
                 if session.sessionID.isEmpty { reference = session }
-                else { model.openSession(session) }
+                else { openSession(session) }
             } label: {
                 HStack(spacing: 10) {
                     ProviderGlyph(provider: session.account.provider, size: 27)

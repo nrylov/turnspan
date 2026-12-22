@@ -40,7 +40,7 @@ Turnspan reads dated local logs, including separate Claude profiles and identifi
 
 **Workspace** is the starting view. Use **Add Project…** in the new-session project menu or **+** beside **Projects** to keep a folder in the sidebar. **Recent Folders** lists folders seen in earlier sessions. Choose one for a single session, or select **Add Current Folder to Projects** to keep it handy. Right-click an added project to remove it from the sidebar. Select a sidebar project to filter the session list and scope new drafts to that folder.
 
-**New session** and **Handoff** open in the main window. Go back to return to the conversation or project list, or choose **Coordinate** to open the task queue for the selected project.
+**New session** and **Handoff** open in the main window. Use the sidebar or **Back** to leave the composer. **New session** reopens your draft for the current Mac while Turnspan is running. To clear it, choose **Options → Discard draft**. Choose **Coordinate** to open the task queue for the selected project.
 
 Open a conversation to see messages, commands, and edits in one timeline. Expand an activity row for details. Muse sessions use their meaningful title or the first prompt when Muse only provides a generated name. Use **Rotate** on an opened queue task to start a handoff with another account and preserve its dependencies.
 

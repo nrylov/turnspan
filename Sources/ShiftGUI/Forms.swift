@@ -21,37 +21,69 @@ struct SheetFrame<Content: View>: View {
     }
 }
 
-struct Compose: View {
-    @ObservedObject var model: Dashboard
+@MainActor
+final class ComposeDraft: ObservableObject {
+    struct Key: Hashable {
+        let prior: UUID?
+        let task: UUID?
+        let rotating: Bool
+        let leadGoal: String?
+    }
+
     let prior: Handoff?
     let queuedTask: DevelopmentTask?
     let initialProject: String
     let rotating: Bool
     let leadGoal: String?
+    let key: Key
+    var initialized = false
+
+    @Published var showOptions = false
+    @Published var role: Role = .implementer
+    @Published var author: Provider?
+    @Published var title = ""
+    @Published var folder = ""
+    @Published var task = ""
+    @Published var notes = ""
+    @Published var notesFile: URL?
+    @Published var showHandoff = false
+    @Published var choice = ""
+    @Published var forceSwitch = false
+    @Published var surface = "preferred"
+    @Published var modelID = ""
+    @Published var effort: Effort?
+    @Published var working = false
+    @Published var error: String?
+
+    init(prior: Handoff?, queuedTask: DevelopmentTask?, initialProject: String, key: Key) {
+        self.prior = prior
+        self.queuedTask = queuedTask
+        self.initialProject = initialProject
+        self.rotating = key.rotating
+        self.leadGoal = key.leadGoal
+        self.key = key
+    }
+
+    var direct: Bool { prior == nil && queuedTask == nil && leadGoal == nil && !rotating }
+}
+
+struct Compose: View {
+    @ObservedObject var model: Dashboard
+    @ObservedObject var draft: ComposeDraft
     let coordinate: (String, String) -> Void
-    let dismiss: () -> Void
+    let back: () -> Void
+    let finish: (Handoff?) -> Void
     @FocusState private var promptFocused: Bool
-    @State private var showOptions = false
-    @State private var role: Role = .implementer
-    @State private var author: Provider?
-    @State private var title = ""
-    @State private var folder = ""
-    @State private var task = ""
-    @State private var notes = ""
-    @State private var notesFile: URL?
     @State private var browsingNotes = false
     @State private var desktopApp: String?
-    @State private var showHandoff = false
-    @State private var choice = ""
-    @State private var forceSwitch = false
-    @State private var surface = "preferred"
-    @State private var modelID = ""
-    @State private var effort: Effort?
-    @State private var working = false
-    @State private var error: String?
     @State private var copied = false
+    @State private var confirmDiscard = false
 
-    private var direct: Bool { prior == nil && queuedTask == nil && leadGoal == nil && !rotating }
+    private var prior: Handoff? { draft.prior }
+    private var queuedTask: DevelopmentTask? { draft.queuedTask }
+    private var rotating: Bool { draft.rotating }
+    private var leadGoal: String? { draft.leadGoal }
+    private var direct: Bool { draft.direct }
 
     private var accountPreferenceKey: String {
         "newSessionAccount." + (model.remote?.destination ?? "local")
@@ -64,43 +96,43 @@ struct Compose: View {
     }
 
     private var recommendation: Route? {
-        if !rotating, let queuedTask, role == queuedTask.role, author == nil {
+        if !rotating, let queuedTask, draft.role == queuedTask.role, draft.author == nil {
             return model.deck.taskAssignments()[queuedTask.id]
         }
-        return model.deck.route(role, avoiding: excludedAuthor, keeping: prior?.account.id, forceSwitch: rotating || forceSwitch)
+        return model.deck.route(draft.role, avoiding: excludedAuthor, keeping: prior?.account.id, forceSwitch: rotating || draft.forceSwitch)
     }
 
     private var excludedAuthor: Provider? {
-        if role != .reviewer { return nil }
-        return author ?? queuedTask.flatMap { model.deck.authorProvider(for: $0) }
+        if draft.role != .reviewer { return nil }
+        return draft.author ?? queuedTask.flatMap { model.deck.authorProvider(for: $0) }
     }
 
     private var account: Account? {
-        if direct || !choice.isEmpty { return eligibleAccounts.first { $0.id == choice } }
+        if direct || !draft.choice.isEmpty { return eligibleAccounts.first { $0.id == draft.choice } }
         return recommendation?.account
     }
 
     private var prompt: String {
-        if prior != nil || !notes.isEmpty {
-            return Continuation.prompt(task: task, handoff: notes, previousSession: prior?.sessionID ?? "")
+        if prior != nil || !draft.notes.isEmpty {
+            return Continuation.prompt(task: draft.task, handoff: draft.notes, previousSession: prior?.sessionID ?? "")
         }
-        return task
+        return draft.task
     }
 
-    private var options: SessionOptions { SessionOptions(model: modelID, effort: effort) }
+    private var options: SessionOptions { SessionOptions(model: draft.modelID, effort: draft.effort) }
 
     private var supportsTurnspan: Bool {
         account.map { [.muse, .codex, .antigravity, .grok].contains($0.provider) } ?? false
     }
 
-    private var inTurnspan: Bool { supportsTurnspan && (surface == "in-app" || surface == "preferred") }
+    private var inTurnspan: Bool { supportsTurnspan && (draft.surface == "in-app" || draft.surface == "preferred") }
 
     private var usesProfileLauncher: Bool { account?.desktopAppPath?.isEmpty == false }
 
     private var desktop: Bool {
         guard let account else { return false }
-        return !inTurnspan && account.supportsDesktop && surface != "terminal"
-            && (surface == "desktop" || (!options.isConfigured
+        return !inTurnspan && account.supportsDesktop && draft.surface != "terminal"
+            && (draft.surface == "desktop" || (!options.isConfigured
                 && (account.configDirectory.isEmpty || usesProfileLauncher)))
     }
 
@@ -111,7 +143,7 @@ struct Compose: View {
     }
 
     private var actionTitle: String {
-        if working { return "Opening…" }
+        if draft.working { return "Opening…" }
         if account == nil { return "Start session" }
         if desktop { return "Open desktop draft" }
         if !inTurnspan { return "Start in Terminal" }
@@ -126,11 +158,11 @@ struct Compose: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     HStack {
-                        Button(action: dismiss) { Label("Back", systemImage: "chevron.left") }
+                        Button(action: back) { Label("Back", systemImage: "chevron.left") }
                             .keyboardShortcut(.cancelAction)
                         Spacer()
                         if direct {
-                            Button { coordinate(task, folder) } label: {
+                            Button { coordinate(draft.task, draft.folder) } label: {
                                 Label("Coordinator", systemImage: "point.3.connected.trianglepath.dotted")
                             }
                             .help("Run a long goal with a lead agent or delegate across accounts")
@@ -145,56 +177,61 @@ struct Compose: View {
                     if let prior {
                         Text("From \(prior.title) · \(prior.account.name)").foregroundStyle(muted)
                     }
-                    ProjectInput(model: model, path: $folder, compact: true).disabled(rotating)
+                    ProjectInput(model: model, path: $draft.folder, compact: true).disabled(rotating)
                     composer
                     if desktop, let account {
                         Text(detail(account)).font(.caption).foregroundStyle(muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if let error { Text(error).foregroundStyle(.orange).font(.callout) }
-                    if showOptions { advancedOptions }
+                    if let error = draft.error { Text(error).foregroundStyle(.orange).font(.callout) }
+                    if draft.showOptions { advancedOptions }
                 }
                 .frame(maxWidth: 720, alignment: .leading)
                 .padding(.horizontal, 28)
                 .padding(.vertical, 28)
                 .safeAreaPadding(.top, direct ? min(max((geometry.size.height - 530) * 0.35, 0), 72) : 0)
                 .frame(maxWidth: .infinity)
-                .disabled(working)
+                .disabled(draft.working)
             }
         }
         .background(ink)
+        .confirmationDialog("Discard this draft?", isPresented: $confirmDiscard, titleVisibility: .visible) {
+            Button("Discard draft", role: .destructive) { finish(nil) }
+        }
         .onAppear {
-            showOptions = !direct
+            if direct { promptFocused = true }
+            guard !draft.initialized else { return }
+            draft.initialized = true
+            draft.showOptions = !direct
             if let prior {
-                role = prior.role
-                title = prior.title
-                folder = prior.directory
-                if rotating, let queuedTask { task = queuedTask.prompt }
+                draft.role = prior.role
+                draft.title = prior.title
+                draft.folder = prior.directory
+                if rotating, let queuedTask { draft.task = queuedTask.prompt }
                 if account?.provider == prior.account.provider {
-                    modelID = prior.options?.model ?? ""
-                    effort = prior.options?.effort
+                    draft.modelID = prior.options?.model ?? ""
+                    draft.effort = prior.options?.effort
                 }
-                showHandoff = true
+                draft.showHandoff = true
             } else if let queuedTask {
-                title = queuedTask.title
-                task = queuedTask.prompt
-                folder = queuedTask.project.path
-                role = queuedTask.role
+                draft.title = queuedTask.title
+                draft.task = queuedTask.prompt
+                draft.folder = queuedTask.project.path
+                draft.role = queuedTask.role
             } else {
-                folder = initialProject
+                draft.folder = draft.initialProject
                 if direct {
                     let previous = UserDefaults.standard.string(forKey: accountPreferenceKey)
                     if let previous, eligibleAccounts.contains(where: { $0.id == previous }) {
-                        choice = previous
+                        draft.choice = previous
                     } else if eligibleAccounts.count == 1 {
-                        choice = eligibleAccounts[0].id
+                        draft.choice = eligibleAccounts[0].id
                     }
-                    promptFocused = true
                 }
                 if let leadGoal {
-                    role = .coordinator
-                    title = String(leadGoal.split(whereSeparator: \.isNewline).first?.prefix(100) ?? "")
-                    task = """
+                    draft.role = .coordinator
+                    draft.title = String(leadGoal.split(whereSeparator: \.isNewline).first?.prefix(100) ?? "")
+                    draft.task = """
                     Own this goal in a long-running development session:
 
                     \(leadGoal)
@@ -204,7 +241,7 @@ struct Compose: View {
                 }
             }
         }
-        .task(id: folder) { await findNotes() }
+        .task(id: draft.folder) { await findNotes() }
         .task(id: account?.id) {
             desktopApp = nil
             if let account {
@@ -213,41 +250,41 @@ struct Compose: View {
             }
         }
         .sheet(isPresented: $browsingNotes) {
-            HostFilePicker(host: model.host, hostName: model.hostName, initialPath: folder, mode: .markdown) { path in
+            HostFilePicker(host: model.host, hostName: model.hostName, initialPath: draft.folder, mode: .markdown) { path in
                 Task {
                     do {
-                        notes = try await model.host.call(.readNotes(path))
-                        notesFile = URL(fileURLWithPath: path)
-                    } catch { self.error = error.localizedDescription }
+                        draft.notes = try await model.host.call(.readNotes(path))
+                        draft.notesFile = URL(fileURLWithPath: path)
+                    } catch { draft.error = error.localizedDescription }
                 }
             }
         }
-        .onChange(of: role) { _, newRole in
-            if !direct { choice = "" }
-            if newRole == .reviewer && queuedTask == nil { author = prior?.account.provider ?? model.deck.route(.implementer)?.account.provider }
+        .onChange(of: draft.role) { _, newRole in
+            if !direct { draft.choice = "" }
+            if newRole == .reviewer && queuedTask == nil { draft.author = prior?.account.provider ?? model.deck.route(.implementer)?.account.provider }
         }
-        .onChange(of: author) { _, _ in if !direct { choice = "" } }
+        .onChange(of: draft.author) { _, _ in if !direct { draft.choice = "" } }
         .onChange(of: account?.provider) { previous, next in
-                if (surface == "in-app" && !supportsTurnspan) || (surface == "desktop" && next?.desktop != true) {
-                    surface = "preferred"
-                }
-                if previous != nil && previous != next {
-                    modelID = ""
-                    effort = nil
-                }
+            if (draft.surface == "in-app" && !supportsTurnspan) || (draft.surface == "desktop" && next?.desktop != true) {
+                draft.surface = "preferred"
             }
-        .onChange(of: forceSwitch) { _, _ in choice = "" }
+            if previous != nil && previous != next {
+                draft.modelID = ""
+                draft.effort = nil
+            }
+        }
+        .onChange(of: draft.forceSwitch) { _, _ in draft.choice = "" }
     }
 
     private var composer: some View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
-                TextEditor(text: $task)
+                TextEditor(text: $draft.task)
                     .font(.body)
                     .scrollContentBackground(.hidden)
                     .focused($promptFocused)
                     .accessibilityLabel(prior == nil ? "Prompt" : "Next task")
-                if task.isEmpty {
+                if draft.task.isEmpty {
                     Text(prior == nil ? "Describe what you want to do…" : "What should the next session do?")
                         .foregroundStyle(muted)
                         .padding(.leading, 5)
@@ -259,7 +296,7 @@ struct Compose: View {
             .padding(13)
             Divider().overlay(rule)
             HStack(spacing: 10) {
-                Picker("Account", selection: $choice) {
+                Picker("Account", selection: $draft.choice) {
                     if direct {
                         Text("Choose account").tag("")
                     } else {
@@ -272,9 +309,9 @@ struct Compose: View {
                 .help("Subscription account used for this session")
 
                 Button {
-                    withAnimation(.easeInOut(duration: 0.15)) { showOptions.toggle() }
+                    withAnimation(.easeInOut(duration: 0.15)) { draft.showOptions.toggle() }
                 } label: {
-                    Label(showOptions ? "Hide options" : "Options", systemImage: "slider.horizontal.3")
+                    Label(draft.showOptions ? "Hide options" : "Options", systemImage: "slider.horizontal.3")
                 }
                 .buttonStyle(.borderless)
                 .help("Model, effort, launch location, and handoff notes")
@@ -283,7 +320,7 @@ struct Compose: View {
                 Button(actionTitle, systemImage: desktop ? "arrow.up.right" : "arrow.up") { launch() }
                     .buttonStyle(DeckPrimaryButton())
                     .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(account == nil || working || folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    .disabled(account == nil || draft.working || draft.folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                               || (!hasPrompt && (direct || !inTurnspan)))
             }
             .padding(10)
@@ -294,31 +331,31 @@ struct Compose: View {
 
     private var advancedOptions: some View {
         VStack(alignment: .leading, spacing: 13) {
-            TextField("Session title (optional)", text: $title).textFieldStyle(.roundedBorder)
+            TextField("Session title (optional)", text: $draft.title).textFieldStyle(.roundedBorder)
                 .accessibilityLabel("Session title")
             HStack(spacing: 14) {
                 if !direct {
-                    Picker("Role", selection: $role) {
+                    Picker("Role", selection: $draft.role) {
                         ForEach(Role.allCases) { Text($0.rawValue).tag($0) }
                     }.fixedSize().disabled(rotating)
-                    if role == .reviewer && !rotating {
-                        Picker("Author", selection: $author) {
+                    if draft.role == .reviewer && !rotating {
+                        Picker("Author", selection: $draft.author) {
                             Text("Any provider").tag(nil as Provider?)
                             ForEach(Provider.allCases, id: \.self) { Text($0.name).tag(Optional($0)) }
                         }
                     }
                 }
-                Picker("Open in", selection: $surface) {
+                Picker("Open in", selection: $draft.surface) {
                     Text("Preferred").tag("preferred")
                     if supportsTurnspan { Text("Turnspan").tag("in-app") }
                     if account?.supportsDesktop == true { Text("Desktop").tag("desktop") }
                     Text("Terminal").tag("terminal")
                 }.fixedSize()
                 Spacer()
-                if prior != nil && !rotating { Toggle("Switch now", isOn: $forceSwitch).toggleStyle(.switch) }
+                if prior != nil && !rotating { Toggle("Switch now", isOn: $draft.forceSwitch).toggleStyle(.switch) }
             }
             if let account {
-                AgentModelPicker(account: account, demo: model.demo, host: model.host, modelID: $modelID, effort: $effort)
+                AgentModelPicker(account: account, demo: model.demo, host: model.host, modelID: $draft.modelID, effort: $draft.effort)
                     .id(account.id)
             }
             if let account, !desktop, !direct || options.isConfigured {
@@ -330,11 +367,13 @@ struct Compose: View {
             handoffOptions
             HStack {
                 Button(copied ? "Copied" : "Copy prompt") { copy(prompt); copied = true }
-                    .disabled(task.isEmpty && notes.isEmpty)
+                    .disabled(draft.task.isEmpty && draft.notes.isEmpty)
                 if direct && inTurnspan {
                     Button("Open blank session") { launch() }
-                        .disabled(hasPrompt || working || folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(hasPrompt || draft.working || draft.folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
+                Spacer()
+                Button("Discard draft", role: .destructive) { confirmDiscard = true }
             }
         }
         .padding(14)
@@ -342,7 +381,7 @@ struct Compose: View {
     }
 
     private var handoffOptions: some View {
-        DisclosureGroup("Handoff notes", isExpanded: $showHandoff) {
+        DisclosureGroup("Handoff notes", isExpanded: $draft.showHandoff) {
             HStack {
                 Spacer()
                 Button("Copy wrap-up request") {
@@ -353,15 +392,15 @@ struct Compose: View {
                     let picker = NSOpenPanel()
                     picker.allowedContentTypes = [.plainText, UTType(filenameExtension: "md") ?? .plainText]
                     if picker.runModal() == .OK, let url = picker.url {
-                        do { notes = try Continuation.readNotes(at: url); notesFile = url }
-                        catch { self.error = error.localizedDescription }
+                        do { draft.notes = try Continuation.readNotes(at: url); draft.notesFile = url }
+                        catch { draft.error = error.localizedDescription }
                     }
                 }
             }
-            TextEditor(text: $notes).font(.system(.body, design: .monospaced)).frame(height: 92).padding(3)
+            TextEditor(text: $draft.notes).font(.system(.body, design: .monospaced)).frame(height: 92).padding(3)
                 .accessibilityLabel("Handoff notes")
                 .background(ink, in: RoundedRectangle(cornerRadius: 7))
-            if let notesFile {
+            if let notesFile = draft.notesFile {
                 Text("Loaded from \(notesFile.lastPathComponent)").font(.caption).foregroundStyle(muted)
                     .help(notesFile.path)
             }
@@ -369,14 +408,14 @@ struct Compose: View {
     }
 
     private func findNotes() async {
-        guard prior != nil, notes.isEmpty else { return }
-        if let content = try? await model.host.call(.handoff(folder), as: String?.self), !Task.isCancelled && notes.isEmpty {
-            notes = content
+        guard prior != nil, draft.notes.isEmpty else { return }
+        if let content = try? await model.host.call(.handoff(draft.folder), as: String?.self), !Task.isCancelled && draft.notes.isEmpty {
+            draft.notes = content
         }
     }
 
     private func detail(_ account: Account) -> String {
-        var notes = direct ? [] : [choice.isEmpty ? recommendation?.reason ?? "" : "Manual account selection"]
+        var notes = direct ? [] : [draft.choice.isEmpty ? recommendation?.reason ?? "" : "Manual account selection"]
         if inTurnspan {
             if !direct && leadGoal == nil { notes.append("Review the draft and send it in Turnspan.") }
         } else if desktop {
@@ -393,13 +432,13 @@ struct Compose: View {
             }
         } else if options.isConfigured {
             notes.append("Terminal applies the selected model and effort.")
-        } else if !account.supportsDesktop && surface == "desktop" {
+        } else if !account.supportsDesktop && draft.surface == "desktop" {
             notes.append("\(account.provider.name) opens in Terminal.")
         }
         return notes.filter { !$0.isEmpty }.joined(separator: "  ")
     }
 
-    private var outgoingPrompt: String { direct ? prompt : "Role: \(role.rawValue)\n\n" + prompt }
+    private var outgoingPrompt: String { direct ? prompt : "Role: \(draft.role.rawValue)\n\n" + prompt }
 
     private var usesClipboard: Bool {
         desktop && (usesProfileLauncher || prompt.utf8.count > 7_000)
@@ -411,21 +450,26 @@ struct Compose: View {
     }
 
     private func launch() {
-        guard let account, !working else { return }
-        if model.demo { error = "Switch to live data to launch a real session."; return }
+        guard let account, !draft.working else { return }
+        if model.demo { draft.error = "Switch to live data to launch a real session."; return }
         let inTurnspan = inTurnspan
         let desktop = desktop
         let clipboard = usesClipboard
         let prompt = prompt
         let outgoingPrompt = outgoingPrompt
         let hasPrompt = hasPrompt
-        working = true
-        error = nil
+        let title = draft.title
+        let task = draft.task
+        let role = draft.role
+        let folder = draft.folder
+        let options = options
+        draft.working = true
+        draft.error = nil
         Task {
-            defer { working = false }
+            defer { draft.working = false }
             let rotationToken = UUID()
             var claimed = false
-            var opened = false
+            var openedSession: Handoff?
             do {
                 if let queuedTask {
                     try await model.write {
@@ -447,20 +491,20 @@ struct Compose: View {
                     _ = try options.arguments(for: account.provider, prompt: prompt)
                     var record = Handoff(account: account, role: role, title: sessionName, directory: path, desktop: false)
                     record.options = options
-                    let draft = hasPrompt ? outgoingPrompt : ""
+                    let initialMessage = hasPrompt ? outgoingPrompt : ""
                     if account.provider == .muse {
                         record.sessionID = MuseClient.newID()
                         record.attachInTerminal = true
-                        try await model.newMuse(record, draft: draft)
+                        try await model.newMuse(record, draft: initialMessage)
                         session = record
                     } else {
-                        session = try await model.newProvider(record, draft: draft)
+                        session = try await model.newProvider(record, draft: initialMessage)
                     }
                 } else {
                     session = try await model.host.call(.launch(account, role, title: sessionName, prompt: prompt,
                         directory: folder, desktop: desktop, pasteManually: clipboard, options: options, plainPrompt: direct ? true : nil))
                 }
-                opened = true
+                openedSession = session
                 if clipboard && model.remote == nil { copy(outgoingPrompt) }
                 try await model.write { deck in
                     deck.remember(session.directory)
@@ -482,18 +526,18 @@ struct Compose: View {
                 let send = inTurnspan && hasPrompt && (leadGoal != nil || direct)
                 if send { model.sendInitialPrompt(session) }
                 model.notice = clipboard ? "Prompt copied" : desktop || (inTurnspan && !send && hasPrompt) ? "Session draft opened" : "Session opened"
-                dismiss()
+                finish(inTurnspan ? session : nil)
             } catch {
-                if claimed && !opened, let queuedTask {
+                if claimed && openedSession == nil, let queuedTask {
                     model.save {
                         if rotating { $0.cancelRotation(queuedTask.id, token: rotationToken) }
                         else { $0.updateTask(queuedTask.id) { $0.phase = .queued; $0.accountID = nil } }
                     }
                 }
-                self.error = opened ? "The provider opened the session, but Turnspan couldn’t save its record." : error.localizedDescription
-                if opened && inTurnspan {
-                    model.problem = self.error
-                    dismiss()
+                draft.error = openedSession != nil ? "The provider opened the session, but Turnspan couldn’t save its record." : error.localizedDescription
+                if let openedSession, inTurnspan {
+                    model.problem = draft.error
+                    finish(openedSession)
                 }
             }
         }
