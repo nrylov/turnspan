@@ -145,7 +145,7 @@ struct Compose: View {
     private var actionTitle: String {
         if draft.working { return "Opening…" }
         if account == nil { return "Start session" }
-        if desktop { return "Open in \(account?.provider.name ?? "Desktop")" }
+        if desktop { return account?.provider == .claude ? "Open in Claude Desktop" : "Open in \(account?.provider.name ?? "Desktop")" }
         if !inTurnspan { return "Start in Terminal" }
         if leadGoal != nil { return "Start lead session" }
         if account?.provider == .claude { return "Start Claude session" }
@@ -418,7 +418,7 @@ struct Compose: View {
     private func detail(_ account: Account) -> String {
         var notes = direct ? [] : [draft.choice.isEmpty ? recommendation?.reason ?? "" : "Manual account selection"]
         if inTurnspan {
-            if account.provider == .claude { notes.append("Runs on this Mac in Claude Code’s background agent.") }
+            if account.provider == .claude { notes.append("Runs on \(model.hostName) in Claude Code’s background agent.") }
             else if !direct && leadGoal == nil { notes.append("Review the draft and send it in Turnspan.") }
         } else if desktop {
             notes.append("Opens a draft in the provider app. Send it there to create the session.")

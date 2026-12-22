@@ -29,6 +29,19 @@ trap cleanup EXIT
 swift scripts/dmg-background.swift "$scratch/background.png"
 uvx --from dmgbuild==1.6.7 dmgbuild -s scripts/dmg-settings.py \
     -D "app=$app" -D "background=$scratch/background.png" Turnspan "$scratch/Turnspan.dmg"
+sign_identity="${TURNSPAN_SIGN_IDENTITY:--}"
+if [[ "$sign_identity" != "-" ]]; then
+    codesign --force --sign "$sign_identity" --timestamp "$scratch/Turnspan.dmg"
+fi
+if [[ -n "${TURNSPAN_NOTARY_PROFILE:-}" ]]; then
+    if [[ "$sign_identity" == "-" ]]; then
+        echo "Notarization requires a Developer ID Application signing identity." >&2
+        exit 1
+    fi
+    xcrun notarytool submit "$scratch/Turnspan.dmg" --keychain-profile "$TURNSPAN_NOTARY_PROFILE" --wait
+    xcrun stapler staple "$scratch/Turnspan.dmg"
+    xcrun stapler validate "$scratch/Turnspan.dmg"
+fi
 hdiutil verify "$scratch/Turnspan.dmg"
 mkdir "$mounted"
 hdiutil attach "$scratch/Turnspan.dmg" -readonly -nobrowse -mountpoint "$mounted" >/dev/null

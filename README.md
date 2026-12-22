@@ -16,7 +16,9 @@ open dist/Turnspan.app
 
 To make the drag-to-install disk image from a local build, install [uv](https://docs.astral.sh/uv/) and run `./scripts/package-dmg.sh` after `./scripts/package.sh`.
 
-The release is ad hoc signed. You can also build and sign locally with the packaging script. To explore without provider sign-ins, run `open -n dist/Turnspan.app --args --demo` or `./dist/turnspan watch --demo`.
+Builds without a configured signing identity are ad hoc signed. macOS may request Files and Folders access again when an ad hoc build changes. For updates that retain a consistent app identity, set `TURNSPAN_SIGN_IDENTITY` to the same Developer ID Application identity in the signing Mac’s Keychain for each release. Keep the bundle identifier and install location consistent. The first build signed with that identity may still need a fresh grant. Set `TURNSPAN_NOTARY_PROFILE` to an existing `notarytool` Keychain profile to notarize and staple the DMG. [Apple’s code-signing requirements](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements/)
+
+To explore without provider sign-ins, run `open -n dist/Turnspan.app --args --demo` or `./dist/turnspan watch --demo`.
 
 ## Connect to a Mac Studio
 

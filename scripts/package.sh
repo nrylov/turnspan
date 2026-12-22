@@ -5,6 +5,20 @@ cd "$(dirname "$0")/.."
 destination="${1:-$PWD/dist}"
 mkdir -p "$destination"
 destination=$(cd "$destination" && pwd)
+sign_identity="${TURNSPAN_SIGN_IDENTITY:--}"
+sign_options=(--force --sign "$sign_identity")
+if [[ "$sign_identity" != "-" ]]; then
+    if ! security find-identity -v -p codesigning | grep -F -- "$sign_identity" >/dev/null; then
+        echo "The Turnspan code-signing identity is missing or invalid." >&2
+        exit 1
+    fi
+    sign_options+=(--timestamp --options runtime)
+fi
+if [[ -n "${TURNSPAN_NOTARY_PROFILE:-}" && "$sign_identity" == "-" ]]; then
+    echo "Notarization requires a Developer ID Application signing identity." >&2
+    exit 1
+fi
+
 options=(--build-system native -c release)
 sdk="${TURNSPAN_SDK:-${SHIFTDECK_SDK:-}}"
 if [[ -z "$sdk" && "$(xcode-select -p)" == "/Library/Developer/CommandLineTools" ]]; then
@@ -23,9 +37,9 @@ binaries=$(swift build "${options[@]}" --show-bin-path)
 app="$destination/Turnspan.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers"
 install -m 755 "$binaries/TurnspanGUI" "$app/Contents/MacOS/Turnspan"
-install -m 755 "$binaries/turnspan" "$destination/turnspan"
 install -m 755 "$binaries/turnspan" "$app/Contents/Helpers/turnspan"
-codesign --force --sign - "$app/Contents/Helpers/turnspan"
+codesign "${sign_options[@]}" --identifier turnspan "$app/Contents/Helpers/turnspan"
+install -m 755 "$app/Contents/Helpers/turnspan" "$destination/turnspan"
 resources="$app/Contents/Resources"
 icon_build=$(mktemp -d)
 trap 'rm -r "$icon_build"' EXIT
@@ -61,5 +75,6 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
     <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-codesign --force --sign - "$app"
+codesign "${sign_options[@]}" "$app"
+codesign --verify --deep --strict "$app"
 echo "App and CLI built in $destination"

@@ -535,7 +535,7 @@ struct DashboardView: View {
             projectsSidebar
             if historyVisible {
                 Divider().overlay(rule)
-                sessionHistory.layoutPriority(1)
+                sessionHistory
             } else {
                 Spacer(minLength: 0)
             }
@@ -572,7 +572,7 @@ struct DashboardView: View {
                         ForEach(projects) { projectRow($0) }
                     }
                 }
-                .frame(maxHeight: historyVisible ? CGFloat(min(projects.count, 3)) * 29 : .infinity)
+                .frame(height: historyVisible ? CGFloat(min(projects.count, 3)) * 29 : nil)
             }
         }
     }
