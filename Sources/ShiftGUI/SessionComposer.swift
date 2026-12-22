@@ -69,14 +69,21 @@ struct SessionComposer: View {
                 }
             }
             if let attachmentError { Text(attachmentError).font(.caption).foregroundStyle(.orange) }
-            TextEditor(text: $draft)
-                .font(.body).scrollContentBackground(.hidden)
+            ZStack(alignment: .topLeading) {
+                if draft.isEmpty {
+                    Text("Message \(provider)…").font(.body).foregroundStyle(muted)
+                        .padding(.leading, 5).padding(.top, 1).allowsHitTesting(false).accessibilityHidden(true)
+                }
+                TextEditor(text: $draft)
+                    .font(.body).scrollContentBackground(.hidden)
+                    .accessibilityLabel("Message \(provider)")
+            }
                 .frame(minHeight: 58, idealHeight: 74, maxHeight: 112)
-                .padding(5).background(ink, in: RoundedRectangle(cornerRadius: 8))
-                .accessibilityLabel("Message \(provider)")
+
             HStack(spacing: 8) {
                 if canAttachImages {
                     Button { attach() } label: { Label("Attach image", systemImage: "paperclip") }
+                        .buttonStyle(.borderless).foregroundStyle(muted)
                         .disabled(images.count >= 3 || submitting)
                 }
                 Spacer()
@@ -89,6 +96,11 @@ struct SessionComposer: View {
                     .disabled(submitting || !hasInput || (running && queueLabel == nil))
             }
         }
+        .padding(11)
+        .background(panel, in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(rule).allowsHitTesting(false))
+        .frame(maxWidth: 800)
+        .frame(maxWidth: .infinity)
     }
 
     private func attach() {

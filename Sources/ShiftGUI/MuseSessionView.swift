@@ -76,9 +76,9 @@ struct MuseSessionView: View {
     private var header: some View {
         HStack(spacing: 10) {
             SessionBackButton(action: back)
-            ProviderGlyph(provider: .muse, size: 39)
+            ProviderGlyph(provider: .muse, size: 31)
             VStack(alignment: .leading, spacing: 3) {
-                Text(conversation.session.title).font(.title3.weight(.semibold)).lineLimit(1)
+                Text(conversation.session.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
                 Text(subtitle)
                     .font(.caption).foregroundStyle(muted).lineLimit(1).truncationMode(.middle)
             }
@@ -110,7 +110,7 @@ struct MuseSessionView: View {
                     .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("Muse session actions")
                     .disabled(conversation.updatingSession)
             }
-        }.padding(16)
+        }.padding(.horizontal, 16).padding(.vertical, 11)
     }
 
     private var transcript: some View {

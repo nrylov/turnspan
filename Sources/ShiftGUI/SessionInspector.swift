@@ -56,9 +56,9 @@ struct SessionInspector: View {
     private var header: some View {
         HStack(spacing: 12) {
             SessionBackButton(action: back)
-            ProviderGlyph(provider: session.account.provider, size: 40)
+            ProviderGlyph(provider: session.account.provider, size: 31)
             VStack(alignment: .leading, spacing: 5) {
-                Text(session.title).font(.title3.weight(.semibold)).lineLimit(1).help(session.title)
+                Text(session.title).font(.system(size: 15, weight: .semibold)).lineLimit(1).help(session.title)
                 Text([session.account.name, session.directory].filter { !$0.isEmpty }.joined(separator: " · "))
                     .lineLimit(1).truncationMode(.middle).foregroundStyle(muted).font(.caption)
             }
@@ -83,7 +83,7 @@ struct SessionInspector: View {
                 .menuStyle(.borderlessButton).fixedSize()
                 .accessibilityLabel("Session options")
             }
-        }.padding(17)
+        }.padding(.horizontal, 16).padding(.vertical, 11)
     }
 
     private var openLabel: String {
