@@ -24,7 +24,11 @@ struct CoordinatorView: View {
     @State private var batch = false
 
     var body: some View {
-        let tasks = (model.deck.developmentTasks ?? []).filter { project.isEmpty || $0.project.path == project }
+        let queue = model.deck.developmentTasks ?? []
+        let tasks = queue.filter { project.isEmpty || $0.project.path == project }
+        var seenProjects = Set<String>()
+        let projectFilters = ((model.deck.addedProjects ?? []) + queue.map(\.project))
+            .filter { seenProjects.insert($0.path).inserted }
         let suggestions = model.deck.taskAssignments()
         let ready = tasks.filter { model.deck.isReady($0) }
         VStack(alignment: .leading, spacing: 20) {
@@ -35,7 +39,10 @@ struct CoordinatorView: View {
                 Spacer()
                 Picker("Filter tasks", selection: $project) {
                     Text("All projects").tag("")
-                    ForEach(model.deck.projects) { item in Text(item.name).tag(item.path) }
+                    ForEach(projectFilters) { item in Text(item.name).tag(item.path) }
+                    if !project.isEmpty && !seenProjects.contains(project) {
+                        Text((project as NSString).lastPathComponent).tag(project)
+                    }
                 }.labelsHidden().fixedSize()
                 Button { add = true } label: { Label("Add task", systemImage: "plus") }
             }

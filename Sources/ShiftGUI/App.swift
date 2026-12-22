@@ -147,6 +147,16 @@ final class Dashboard: ObservableObject {
         await refresh()
     }
 
+    func addProject(_ path: String, didAdd: @escaping (WorkspaceProject) -> Void) {
+        Task {
+            do {
+                let project: WorkspaceProject = try await host.call(.project(path))
+                try await write { $0.addProject(project) }
+                didAdd(project)
+            } catch { problem = error.localizedDescription }
+        }
+    }
+
     func scan() async {
         guard !demo, !scanning, !refreshing else { return }
         scanning = true
@@ -353,6 +363,7 @@ struct DashboardView: View {
     @FocusState private var searchFocused: Bool
     @State private var sessionAccount = ""
     @State private var project = ""
+    @State private var addingProject = false
     @State private var rotation = false
     @State private var leadGoal: String?
     @State private var coordinatorGoal = ""
@@ -510,11 +521,17 @@ struct DashboardView: View {
             Divider().overlay(rule)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 3) {
-                    if !model.deck.projects.isEmpty {
+                    HStack {
                         Text("Projects").font(.caption.weight(.semibold)).foregroundStyle(muted)
-                            .padding(.leading, 7).padding(.bottom, 5)
-                    }
-                    ForEach(model.deck.projects) { item in
+                        Spacer()
+                        Button { addingProject = true } label: {
+                            Image(systemName: "plus").frame(width: 18, height: 18)
+                        }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Add project")
+                        .help("Add a folder to Projects")
+                    }.padding(.leading, 7).padding(.bottom, 5)
+                    ForEach(model.deck.addedProjects ?? []) { item in
                         projectRow(item)
                     }
                 }.padding(.trailing, 3)
@@ -530,6 +547,15 @@ struct DashboardView: View {
         .padding(.horizontal, 13).padding(.top, 43).padding(.bottom, 14)
         .frame(width: 208)
         .background(rail)
+        .modifier(ProjectBrowser(model: model, initialPath: project, presented: $addingProject) { openProject($0.path) })
+    }
+
+    private func openProject(_ path: String) {
+        closeSession()
+        project = path
+        page = .sessions
+        sessionSearch = ""
+        sessionAccount = ""
     }
 
     private func navigationRow(_ item: Page) -> some View {
@@ -549,13 +575,7 @@ struct DashboardView: View {
     private func projectRow(_ item: WorkspaceProject) -> some View {
         let selected = page == .sessions && item.path == (model.sessionPage?.record.directory ?? project)
         return VStack(alignment: .leading, spacing: 2) {
-            Button {
-                closeSession()
-                project = item.path
-                page = .sessions
-                sessionSearch = ""
-                sessionAccount = ""
-            } label: {
+            Button { openProject(item.path) } label: {
                 HStack(spacing: 7) {
                     Image(systemName: selected ? "folder.fill" : "folder").foregroundStyle(selected ? mint : muted)
                     Text(item.name).lineLimit(1)
@@ -563,19 +583,24 @@ struct DashboardView: View {
                     if selected { Image(systemName: "chevron.down").font(.system(size: 8)).foregroundStyle(muted) }
                 }.font(.system(size: 12, weight: selected ? .semibold : .regular))
             }.buttonStyle(WorkspaceRowButton(selected: selected)).help(item.path)
+                .contextMenu {
+                    Button("Remove from Projects") { model.save { $0.removeProject(item) } }
+                }
             if selected {
-                ForEach(projectThreads(item.path)) { recent in
-                    if let thread = recentHandoff(recent) {
-                        let open = model.sessionPage?.record.id == thread.id
-                        Button { model.openSession(thread) } label: {
-                            HStack(spacing: 7) {
-                                Image(systemName: thread.account.provider.icon).font(.system(size: 9))
-                                    .frame(width: 13).foregroundStyle(thread.account.provider.tint)
-                                Text(thread.title).font(.caption).lineLimit(1)
-                            }.frame(maxWidth: .infinity, alignment: .leading)
-                        }.buttonStyle(WorkspaceRowButton(selected: open))
-                            .padding(.leading, 12).help(thread.title)
-                    }
+                ForEach(projectThreads(item.path)) { group in
+                    groupedSessionRows(group) { recent in
+                        if let thread = recentHandoff(recent) {
+                            let open = model.sessionPage?.record.id == thread.id
+                            Button { model.openSession(thread) } label: {
+                                HStack(spacing: 7) {
+                                    Image(systemName: thread.account.provider.icon).font(.system(size: 9))
+                                        .frame(width: 13).foregroundStyle(thread.account.provider.tint)
+                                    Text(thread.title).font(.caption).lineLimit(1)
+                                }.frame(maxWidth: .infinity, alignment: .leading)
+                            }.buttonStyle(WorkspaceRowButton(selected: open))
+                                .help(thread.title + " · " + thread.date.formatted())
+                        }
+                    }.padding(.leading, 12)
                 }
             }
         }
@@ -655,9 +680,13 @@ struct DashboardView: View {
             matches($0.title, directory: $0.directory, accountID: $0.account.id)
         }
         let enabled = Set(model.deck.accounts.filter(\.enabled).map(\.id))
-        let recent = Sessions.sorted(model.deck.recentSessions?.values.flatMap { $0 } ?? []).filter {
-            enabled.contains($0.accountID) && matches($0.title, directory: $0.directory, accountID: $0.accountID)
-        }
+        let bookmarkIDs = Set(bookmarked.filter { !$0.sessionID.isEmpty }.map {
+            Sessions.identity(accountID: $0.account.id, reference: $0.sessionID)
+        })
+        let recent = Sessions.grouped((model.deck.recentSessions ?? [:]).values.joined().filter {
+            enabled.contains($0.accountID) && !bookmarkIDs.contains($0.id)
+                && matches($0.title, directory: $0.directory, accountID: $0.accountID)
+        })
         return VStack(alignment: .leading, spacing: 19) {
             HStack(alignment: .center, spacing: 10) {
                 if project.isEmpty {
@@ -685,8 +714,10 @@ struct DashboardView: View {
                 }
             } else {
                 sessionSection("Recent sessions") {
-                    ForEach(recent) { session in
-                        if let record = recentHandoff(session) { sessionRow(record, recent: true) }
+                    ForEach(recent) { group in
+                        groupedSessionRows(group) { session in
+                            if let record = recentHandoff(session) { sessionRow(record, recent: true) }
+                        }
                     }
                 }
             }
@@ -719,10 +750,15 @@ struct DashboardView: View {
             }.padding(.horizontal, 10).frame(height: 31)
                 .background(panel, in: RoundedRectangle(cornerRadius: 7))
                 .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(rule))
-            Picker("Project", selection: $project) {
-                Text("All projects").tag("")
-                ForEach(model.deck.projects) { Text($0.name).tag($0.path) }
-            }.labelsHidden().fixedSize()
+            Menu {
+                Button("All projects") { project = "" }
+                Divider()
+                ProjectChoices(deck: model.deck, selection: project) { project = $0.path }
+            } label: {
+                Text(project.isEmpty ? "All projects" : (project as NSString).lastPathComponent)
+            }
+            .fixedSize()
+            .accessibilityLabel("Filter sessions by project")
             Picker("Account", selection: $sessionAccount) {
                 Text("All accounts").tag("")
                 ForEach(model.deck.accounts.filter(\.enabled)) { Text($0.name).tag($0.id) }
@@ -746,13 +782,27 @@ struct DashboardView: View {
         }
     }
 
+    private func groupedSessionRows<Content: View>(_ group: RecentSessionGroup,
+                                                    @ViewBuilder row: @escaping (RecentSession) -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            row(group.latest)
+            if !group.earlier.isEmpty {
+                DisclosureGroup(group.earlier.count == 1 ? "1 earlier session" : "\(group.earlier.count) earlier sessions") {
+                    ForEach(group.earlier, content: row)
+                }
+                .font(.caption2)
+                .foregroundStyle(muted)
+                .padding(.leading, 9)
+                .padding(.bottom, 3)
+            }
+        }
+    }
+
     private func recentHandoff(_ recent: RecentSession) -> Handoff? {
         guard let account = model.deck.accounts.first(where: { $0.id == recent.accountID && $0.enabled }) else { return nil }
         let bookmark = model.deck.handoffs.first { saved in
             guard saved.account.id == account.id, !saved.sessionID.isEmpty else { return false }
-            if saved.sessionID == recent.reference { return true }
-            guard account.provider == .codex, let id = Self.providerThreadID(recent.reference) else { return false }
-            return Self.providerThreadID(saved.sessionID) == id
+            return Sessions.identity(accountID: account.id, reference: saved.sessionID) == recent.id
         }
         var record = recent.handoff(for: account, reference: bookmark?.sessionID)
         if let bookmark { record.id = bookmark.id }
@@ -764,10 +814,12 @@ struct DashboardView: View {
         UUID(uuidString: URL(string: reference)?.lastPathComponent ?? reference)
     }
 
-    private func projectThreads(_ path: String) -> [RecentSession] {
+    private func projectThreads(_ path: String) -> [RecentSessionGroup] {
         let accounts = Set(model.deck.accounts.filter(\.enabled).map(\.id))
-        let recent = Sessions.sorted(model.deck.recentSessions?.values.flatMap { $0 } ?? [])
-        return Array(recent.lazy.filter { $0.directory == path && accounts.contains($0.accountID) }.prefix(6))
+        let recent = (model.deck.recentSessions ?? [:]).values.joined().filter {
+            $0.directory == path && accounts.contains($0.accountID)
+        }
+        return Array(Sessions.grouped(recent).prefix(6))
     }
 
     private func matches(_ title: String, directory: String, accountID: String) -> Bool {
@@ -812,7 +864,10 @@ struct DashboardView: View {
                 if recent {
                     Button("Bookmark") {
                         model.save { deck in
-                            guard !deck.handoffs.contains(where: { $0.sessionID == session.sessionID && $0.account.id == session.account.id }) else { return }
+                            let identity = Sessions.identity(accountID: session.account.id, reference: session.sessionID)
+                            guard !deck.handoffs.contains(where: {
+                                Sessions.identity(accountID: $0.account.id, reference: $0.sessionID) == identity
+                            }) else { return }
                             deck.handoffs.append(session)
                         }
                     }

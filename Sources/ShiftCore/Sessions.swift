@@ -8,7 +8,7 @@ public struct RecentSession: Codable, Identifiable, Sendable {
     public let updated: Date?
     public let desktop: Bool
     public var attachInTerminal: Bool? = nil
-    public var id: String { "\(accountID):\(reference)" }
+    public var id: String { Sessions.identity(accountID: accountID, reference: reference) }
 
     public func handoff(for account: Account, reference override: String? = nil) -> Handoff {
         var value = Handoff(account: account, role: .implementer, title: title, directory: directory, desktop: desktop)
@@ -19,15 +19,56 @@ public struct RecentSession: Codable, Identifiable, Sendable {
     }
 }
 
+public struct RecentSessionGroup: Identifiable, Sendable {
+    public let latest: RecentSession
+    public var earlier: [RecentSession] = []
+    public var id: String { latest.id }
+}
+
 public enum Sessions {
     public static func scan(_ account: Account) throws -> [RecentSession] {
+        let rows: [RecentSession]
         switch account.provider {
-        case .codex: return try codex(account)
-        case .claude: return try claude(account)
-        case .muse: return try muse(account)
-        case .antigravity: return try antigravity(account)
-        case .grok: return grok(account)
+        case .codex: rows = try codex(account)
+        case .claude: rows = try claude(account)
+        case .muse: rows = try muse(account)
+        case .antigravity: rows = try antigravity(account)
+        case .grok: rows = grok(account)
         }
+        return distinct(rows)
+    }
+
+    public static func identity(accountID: String, reference: String) -> String {
+        var providerID = reference
+        if let url = URL(string: reference), url.scheme == "codex", url.host == "threads" {
+            providerID = url.lastPathComponent
+        }
+        return "\(accountID):" + (UUID(uuidString: providerID)?.uuidString.lowercased() ?? reference)
+    }
+
+    public static func distinct(_ rows: [RecentSession]) -> [RecentSession] {
+        var seen = Set<String>()
+        return sorted(rows).filter { seen.insert($0.id).inserted }
+    }
+
+    public static func grouped(_ rows: [RecentSession]) -> [RecentSessionGroup] {
+        struct Key: Hashable {
+            let accountID: String
+            let directory: String
+            let title: String
+        }
+        var indices: [Key: Int] = [:]
+        var groups: [RecentSessionGroup] = []
+        for row in distinct(rows) {
+            let key = Key(accountID: row.accountID, directory: row.directory, title: row.title)
+            if !row.directory.isEmpty, let index = indices[key] {
+                groups[index].earlier.append(row)
+            } else {
+                indices[key] = groups.count
+                groups.append(RecentSessionGroup(latest: row))
+            }
+        }
+        return groups
     }
 
     private static func grokFolders(home: URL) -> [URL] {

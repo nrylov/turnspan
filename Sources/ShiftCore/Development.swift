@@ -181,11 +181,24 @@ public struct DevelopmentTask: Codable, Identifiable, Sendable {
 }
 
 extension Deck {
-    public var projects: [WorkspaceProject] {
+    public var projects: [WorkspaceProject] { (addedProjects ?? []) + recentProjects }
+
+    public var recentProjects: [WorkspaceProject] {
         let seenPaths = handoffs.reversed().map(\.directory) + Sessions.sorted(recentSessions?.values.flatMap { $0 } ?? []).map(\.directory)
-        var seen: Set<String> = []
+        var seen = Set((addedProjects ?? []).map(\.path))
         return ((savedProjects ?? []) + seenPaths.compactMap(WorkspaceProject.init(path:)))
             .filter { seen.insert($0.path).inserted }
+    }
+
+    public mutating func addProject(_ project: WorkspaceProject) {
+        var projects = addedProjects ?? []
+        guard !projects.contains(project) else { return }
+        projects.append(project)
+        addedProjects = projects
+    }
+
+    public mutating func removeProject(_ project: WorkspaceProject) {
+        addedProjects?.removeAll { $0 == project }
     }
 
     public mutating func remember(_ path: String) {

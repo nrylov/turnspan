@@ -106,6 +106,7 @@ public struct Deck: Codable, Sendable {
     public var errors: [String: String] = [:]
     public var handoffs: [Handoff] = []
     public var savedProjects: [WorkspaceProject]?
+    public var addedProjects: [WorkspaceProject]?
     public var developmentTasks: [DevelopmentTask]?
     public var plannerConfiguration: PlannerConfiguration?
     public var profileMigrationComplete: Bool?

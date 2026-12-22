@@ -12,6 +12,8 @@ struct ShiftCoreTests {
         try checks.testClaudeUsageAndResetNearNewYear()
         try checks.testUsagePayloadsAndDeepLinkValidation()
         try checks.testStoreKeepsBookmarksAndManualUpdates()
+        try checks.testAddedProjectsStaySeparateFromHistory()
+        checks.testRecentSessionIdentityAndGrouping()
         try checks.testFlexibleAccountProfiles()
         try checks.testDesktopSessionMetadataAndWorkspaceHandoff()
         try checks.testSessionActivityAndReplyTargets()
@@ -30,7 +32,7 @@ struct ShiftCoreTests {
         try checks.testGitClaudeAttribution()
         try checks.testTaskRotationPreservesDependencies()
         checks.testSubscriptionLabels()
-        print("25 Turnspan checks passed.")
+        print("27 Turnspan checks passed.")
         let environment = ProcessInfo.processInfo.environment
         if let echo = environment["TURNSPAN_MUSE_ECHO_WRAPPER"] ?? environment["SHIFTDECK_MUSE_ECHO_WRAPPER"] {
             try await checks.testLiveMuseEcho(binary: echo)
@@ -680,6 +682,59 @@ struct ShiftCoreTests {
             let text = try DevelopmentPlanner.responseText(JSONSerialization.data(withJSONObject: reply), provider: provider)
             equal(text, fixture)
         }
+    }
+
+    func testRecentSessionIdentityAndGrouping() {
+        let shared = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        let older = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+        let otherFolder = "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
+        let link = "codex://threads/\(shared.uppercased())?hostId=example"
+        func row(_ reference: String, account: String = "codex", directory: String = "/example/repo",
+                 order: TimeInterval) -> RecentSession {
+            RecentSession(accountID: account, reference: reference, title: "Repeated prompt", directory: directory,
+                          updated: Date(timeIntervalSince1970: order), desktop: reference.hasPrefix("codex://"))
+        }
+        let groups = Sessions.grouped([
+            row(shared, order: 2), row(older, order: 1), row(link, order: 4),
+            row(shared, account: "second", order: 3), row(otherFolder, directory: "/example/another", order: 5)
+        ])
+        equal(groups.count, 3)
+        equal(groups.map(\.latest.reference), [otherFolder, link, shared])
+        equal(groups[1].earlier.map(\.reference), [older])
+        equal(groups[2].latest.accountID, "second")
+        equal(Sessions.grouped([row(shared, directory: "", order: 0), row(older, directory: "", order: 1)]).count, 2)
+    }
+
+    func testAddedProjectsStaySeparateFromHistory() throws {
+        let legacyFolder = try unwrap(WorkspaceProject(path: "/example/legacy"))
+        let scratch = try unwrap(WorkspaceProject(path: "/example/scratch"))
+        let fresh = try unwrap(WorkspaceProject(path: "/example/new"))
+        var old = Deck()
+        old.remember(legacyFolder.path)
+        let account = try unwrap(old.accounts.first)
+        old.recentSessions = [account.id: [
+            RecentSession(accountID: account.id, reference: "fixture", title: "Session",
+                          directory: scratch.path, updated: nil, desktop: false),
+            RecentSession(accountID: account.id, reference: "duplicate", title: "Another session",
+                          directory: legacyFolder.path, updated: nil, desktop: false)
+        ]]
+        var deck = try JSONDecoder().decode(Deck.self, from: JSONEncoder().encode(old))
+        check(deck.addedProjects == nil)
+        equal(deck.recentProjects, [legacyFolder, scratch])
+
+        deck.addProject(fresh)
+        deck.addProject(legacyFolder)
+        deck.addProject(legacyFolder)
+        deck.remember(scratch.path)
+        deck = try JSONDecoder().decode(Deck.self, from: JSONEncoder().encode(deck))
+        equal(deck.addedProjects, [fresh, legacyFolder])
+        equal(deck.recentProjects, [scratch])
+        equal(deck.projects, [fresh, legacyFolder, scratch])
+
+        deck.removeProject(legacyFolder)
+        equal(deck.addedProjects, [fresh])
+        equal(deck.recentProjects, [scratch, legacyFolder])
+        equal(deck.recentSessions?[account.id]?.map(\.reference), ["fixture", "duplicate"])
     }
 
     func testStoreKeepsBookmarksAndManualUpdates() throws {

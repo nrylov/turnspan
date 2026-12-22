@@ -11,11 +11,7 @@ struct ProjectInput: View {
     var body: some View {
         Group {
             if compact {
-                Menu {
-                    recentProjects
-                    if !model.deck.projects.isEmpty { Divider() }
-                    Button("Browse folders…") { browse() }
-                } label: {
+                Menu(content: projectActions) {
                     Label(path.isEmpty ? "Choose project" : (path as NSString).lastPathComponent, systemImage: "folder")
                         .lineLimit(1)
                 }
@@ -25,44 +21,80 @@ struct ProjectInput: View {
                 HStack(spacing: 7) {
                     TextField("Project folder on \(model.hostName)", text: $path)
                         .textFieldStyle(.roundedBorder).help(path)
-                    if !model.deck.projects.isEmpty {
-                        Menu("Projects") { recentProjects }.fixedSize()
-                    }
-                    Button("Choose…") { browse() }
+                    Menu("Projects", content: projectActions).fixedSize()
                 }
             }
         }
-        .sheet(isPresented: $browsing) {
-            HostFilePicker(host: model.host, hostName: model.hostName, initialPath: path, mode: .directory, choose: choose)
-        }
+        .modifier(ProjectBrowser(model: model, initialPath: path, presented: $browsing) { path = $0.path })
     }
 
-    private var recentProjects: some View {
-        ForEach(model.deck.projects.prefix(24)) { project in
-            Button {
-                path = project.path
-            } label: {
-                Label(project.name + "  ·  " + (project.path as NSString).deletingLastPathComponent,
-                      systemImage: project.path == path ? "checkmark" : "folder")
+    @ViewBuilder private func projectActions() -> some View {
+        ProjectChoices(deck: model.deck, selection: path) { path = $0.path }
+        if !(model.deck.addedProjects ?? []).isEmpty || !model.deck.recentProjects.isEmpty { Divider() }
+        if !path.isEmpty && !(model.deck.addedProjects ?? []).contains(where: { $0.path == path }) {
+            Button("Add Current Folder to Projects", systemImage: "pin") {
+                model.addProject(path) { path = $0.path }
+            }
+        }
+        Button("Add Project…", systemImage: "folder.badge.plus") { browsing = true }
+    }
+}
+
+struct ProjectChoices: View {
+    let deck: Deck
+    let selection: String
+    let select: (WorkspaceProject) -> Void
+
+    var body: some View {
+        let projects = deck.addedProjects ?? []
+        let recent = deck.recentProjects
+        let nameCounts = Dictionary(grouping: projects, by: \.name).mapValues(\.count)
+        ForEach(projects) { project in
+            choice(project, qualified: nameCounts[project.name, default: 0] > 1)
+        }
+        if !recent.isEmpty {
+            Menu("Recent Folders") {
+                ForEach(recent.prefix(30)) { project in choice(project, qualified: true) }
             }
         }
     }
 
-    private func browse() {
-        if model.remote != nil {
-            browsing = true
-        } else {
-            let panel = NSOpenPanel()
-            panel.canChooseDirectories = true
-            panel.canChooseFiles = false
-            if !path.isEmpty { panel.directoryURL = URL(fileURLWithPath: path, isDirectory: true) }
-            if panel.runModal() == .OK, let folder = panel.url { choose(folder.path) }
+    private func choice(_ project: WorkspaceProject, qualified: Bool) -> some View {
+        let parent = (project.path as NSString).deletingLastPathComponent
+        let title = qualified ? project.name + "  ·  " + (parent as NSString).abbreviatingWithTildeInPath : project.name
+        return Button {
+            select(project)
+        } label: {
+            Label(title, systemImage: project.path == selection ? "checkmark" : "folder")
         }
     }
+}
 
-    private func choose(_ folder: String) {
-        path = folder
-        model.save { $0.remember(folder) }
+struct ProjectBrowser: ViewModifier {
+    @ObservedObject var model: Dashboard
+    let initialPath: String
+    @Binding var presented: Bool
+    let didAdd: (WorkspaceProject) -> Void
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: presented) { _, isPresented in
+                guard isPresented, model.remote == nil else { return }
+                presented = false
+                let picker = NSOpenPanel()
+                picker.prompt = "Add Project"
+                picker.canChooseDirectories = true
+                picker.canChooseFiles = false
+                if !initialPath.isEmpty { picker.directoryURL = URL(fileURLWithPath: initialPath, isDirectory: true) }
+                if picker.runModal() == .OK, let folder = picker.url {
+                    model.addProject(folder.path, didAdd: didAdd)
+                }
+            }
+            .sheet(isPresented: model.remote == nil ? .constant(false) : $presented) {
+                HostFilePicker(host: model.host, hostName: model.hostName, initialPath: initialPath, mode: .directory) { folder in
+                    model.addProject(folder, didAdd: didAdd)
+                }
+            }
     }
 }
 
