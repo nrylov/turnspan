@@ -384,17 +384,8 @@ struct DashboardView: View {
                     .foregroundStyle(.orange).background(Color.orange.opacity(0.09))
                 }
                 Divider().overlay(rule)
-                GeometryReader { geometry in
-                    HStack(spacing: 0) {
-                        workspaceContent
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        if hasSessionHistory && showSessionHistory {
-                            Rectangle().fill(rule).frame(width: 1)
-                            sessionHistory
-                                .frame(width: min(max(geometry.size.width * 0.29, 244), 332))
-                        }
-                    }
-                }
+                workspaceContent
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .background(ink)
@@ -419,6 +410,7 @@ struct DashboardView: View {
     }
 
     private var hasSessionHistory: Bool { page == .sessions || activeDraft != nil || model.sessionPage != nil }
+    private var historyVisible: Bool { hasSessionHistory && showSessionHistory }
 
     private var workspaceContent: some View {
         ZStack {
@@ -540,22 +532,12 @@ struct DashboardView: View {
                 navigationRow(.coordinator)
             }
             Divider().overlay(rule)
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 3) {
-                    HStack {
-                        Text("Projects").font(.caption.weight(.semibold)).foregroundStyle(muted)
-                        Spacer()
-                        Button { addingProject = true } label: {
-                            Image(systemName: "plus").frame(width: 18, height: 18)
-                        }
-                        .buttonStyle(.borderless)
-                        .accessibilityLabel("Add project")
-                        .help("Add a folder to Projects")
-                    }.padding(.leading, 7).padding(.bottom, 5)
-                    ForEach(model.deck.addedProjects ?? []) { item in
-                        projectRow(item)
-                    }
-                }.padding(.trailing, 3)
+            projectsSidebar
+            if historyVisible {
+                Divider().overlay(rule)
+                sessionHistory.layoutPriority(1)
+            } else {
+                Spacer(minLength: 0)
             }
             Divider().overlay(rule)
             VStack(spacing: 2) {
@@ -566,9 +548,33 @@ struct DashboardView: View {
             }
         }
         .padding(.horizontal, 13).padding(.top, 43).padding(.bottom, 14)
-        .frame(width: 208)
+        .frame(width: historyVisible ? 288 : 208)
         .background(rail)
         .modifier(ProjectBrowser(model: model, initialPath: project, presented: $addingProject) { openProject($0.path) })
+    }
+
+    private var projectsSidebar: some View {
+        let projects = model.deck.addedProjects ?? []
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Projects").font(.caption.weight(.semibold)).foregroundStyle(muted)
+                Spacer()
+                Button { addingProject = true } label: {
+                    Image(systemName: "plus").frame(width: 18, height: 18)
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("Add project")
+                .help("Add a folder to Projects")
+            }.padding(.leading, 7)
+            if !projects.isEmpty {
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 3) {
+                        ForEach(projects) { projectRow($0) }
+                    }
+                }
+                .frame(maxHeight: historyVisible ? CGFloat(min(projects.count, 3)) * 29 : .infinity)
+            }
+        }
     }
 
     private func openProject(_ path: String) {
@@ -638,7 +644,7 @@ struct DashboardView: View {
                 Button {
                     showSessionHistory.toggle()
                 } label: {
-                    Image(systemName: "sidebar.right")
+                    Image(systemName: "sidebar.left")
                         .foregroundStyle(showSessionHistory ? mint : muted)
                 }
                 .accessibilityLabel(showSessionHistory ? "Hide session history" : "Show session history")
@@ -715,7 +721,7 @@ struct DashboardView: View {
                 Button("Coordinate", systemImage: "point.3.connected.trianglepath.dotted") { page = .coordinator }
             }
             if !showSessionHistory {
-                Button("Show session history", systemImage: "sidebar.right") { showSessionHistory = true }
+                Button("Show session history", systemImage: "sidebar.left") { showSessionHistory = true }
                     .buttonStyle(.link)
             }
         }
@@ -762,8 +768,8 @@ struct DashboardView: View {
                 .disabled(model.demo || model.scanning || model.refreshing)
             }
             .buttonStyle(.borderless)
-            .padding(.horizontal, 13).padding(.top, 13).padding(.bottom, 9)
-            sessionFilters.padding(.horizontal, 11).padding(.bottom, 10)
+            .padding(.horizontal, 6).padding(.bottom, 8)
+            sessionFilters.padding(.horizontal, 4).padding(.bottom, 8)
             Divider().overlay(rule)
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 14) {
@@ -795,10 +801,9 @@ struct DashboardView: View {
                         }.font(.caption).foregroundStyle(muted).padding(6)
                     }
                 }
-                .padding(9)
+                .padding(.horizontal, 2).padding(.vertical, 8)
             }
         }
-        .background(rail)
     }
 
     private func providerHistory(_ provider: Provider, accounts: [Account],
