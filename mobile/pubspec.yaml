@@ -1,0 +1,24 @@
+name: turnspan_mobile
+description: "A mobile companion for sessions running on your Turnspan Mac."
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.14.4
+
+dependencies:
+  dartssh2: ^4.3.0
+  flutter:
+    sdk: flutter
+  flutter_markdown_plus: ^1.0.0
+  flutter_secure_storage: ^10.0.0
+  material_ui: ^1.14.0
+  pinenacl: ^0.6.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true

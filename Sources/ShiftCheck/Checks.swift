@@ -12,6 +12,7 @@ struct ShiftCoreTests {
         try checks.testClaudeUsageAndResetNearNewYear()
         try checks.testUsagePayloadsAndDeepLinkValidation()
         try checks.testStoreKeepsBookmarksAndManualUpdates()
+        try await checks.testMobileHostScope()
         try checks.testAddedProjectsStaySeparateFromHistory()
         checks.testRecentSessionIdentityAndGrouping()
         try checks.testFlexibleAccountProfiles()
@@ -34,7 +35,7 @@ struct ShiftCoreTests {
         try checks.testGitClaudeAttribution()
         try checks.testTaskRotationPreservesDependencies()
         checks.testSubscriptionLabels()
-        print("29 Turnspan checks passed.")
+        print("30 Turnspan checks passed.")
         let environment = ProcessInfo.processInfo.environment
         if let echo = environment["TURNSPAN_MUSE_ECHO_WRAPPER"] ?? environment["SHIFTDECK_MUSE_ECHO_WRAPPER"] {
             try await checks.testLiveMuseEcho(binary: echo)
@@ -788,6 +789,42 @@ struct ShiftCoreTests {
         equal(groups[1].earlier.map(\.reference), [older])
         equal(groups[2].latest.accountID, "second")
         equal(Sessions.grouped([row(shared, directory: "", order: 0), row(older, directory: "", order: 1)]).count, 2)
+    }
+
+    func testMobileHostScope() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = Store(directory: root)
+        var account = Account.standard(.claude)
+        account.binary = "/fixture/provider-binary"
+        var hidden = Account.standard(.codex)
+        hidden.enabled = false
+        var saved = Handoff(account: account, role: .implementer, title: "Shared fixture", directory: "/private/repos/workspace", desktop: false)
+        saved.sessionID = UUID().uuidString
+        var disabled = saved
+        disabled.id = UUID()
+        disabled.title = "Disabled fixture"
+        disabled.account = hidden
+        try store.update {
+            $0.accounts = [account, hidden]
+            $0.handoffs = [saved, disabled]
+        }
+        func call(_ arguments: [String: Any]) async throws -> [String: Any] {
+            let request = try JSONSerialization.data(withJSONObject: arguments)
+            let response = await MobileHost.respond(to: request, store: store)
+            return try unwrap(JSONSerialization.jsonObject(with: response) as? [String: Any])
+        }
+        let overview = try await call(["version": 1, "action": "snapshot"])
+        let encoded = try unwrap(Data(base64Encoded: overview["value"] as? String ?? ""))
+        let body = String(decoding: encoded, as: UTF8.self)
+        check(body.contains("Shared fixture"))
+        check(!body.contains("Disabled fixture") && !body.contains("/private/repos") && !body.contains(account.binary))
+        let forbidden = try await call(["version": 1, "action": "launch", "directory": "/"])
+        check(forbidden["error"] != nil)
+        let notOwned = try await call(["version": 1, "action": "activity", "accountID": hidden.id, "reference": saved.sessionID])
+        check(notOwned["error"] != nil)
+        let incompatible = try await call(["version": 2, "action": "snapshot"])
+        check(incompatible["error"] != nil)
     }
 
     func testAddedProjectsStaySeparateFromHistory() throws {

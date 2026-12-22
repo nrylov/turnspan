@@ -1,0 +1,61 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:turnspan_mobile/connection.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const fingerprint = 'SHA256:abcdefghijklmnopqrstuvwxyzABCDEFGH123456789';
+
+  test('pairing validates the Mac and its pinned fingerprint', () {
+    final settings = StudioSettings.parse(
+      'studio.example.ts.net',
+      'macuser',
+      '256 $fingerprint studio (ED25519)',
+    );
+    expect(settings.fingerprint, fingerprint);
+    expect(
+      () => StudioSettings.parse('host; command', 'macuser', fingerprint),
+      throwsFormatException,
+    );
+    expect(
+      () => StudioSettings.parse('100.90.0.1', 'macuser', ''),
+      throwsFormatException,
+    );
+  });
+
+  test(
+    'pairing reuses a device key and exports only a restricted public entry',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final first = await PairingStore().authorization();
+      final second = await PairingStore().authorization();
+      expect(second, first);
+      expect(
+        first,
+        startsWith(
+          r'restrict,command="$HOME/.local/bin/turnspan mobile-host" ssh-ed25519 ',
+        ),
+      );
+      expect(first, endsWith(' turnspan-mobile'));
+      expect(first, isNot(contains('PRIVATE KEY')));
+    },
+  );
+
+  test('decodes host responses and surfaces a denied request', () {
+    final result = Uint8List.fromList(
+      utf8.encode(
+        jsonEncode({'value': base64Encode(utf8.encode('{"host":"Studio"}'))}),
+      ),
+    );
+    expect(SSHStudio.decodeResponse(result), {'host': 'Studio'});
+    expect(
+      () => SSHStudio.decodeResponse(
+        Uint8List.fromList(utf8.encode('{"error":"Unavailable"}')),
+      ),
+      throwsA(isA<StudioException>()),
+    );
+  });
+}

@@ -30,6 +30,10 @@ Use the same Turnspan release on both Macs. Install `Turnspan.app` in Applicatio
 
 Prompts, provider commands, and updates to the dashboard run on the selected host. The Studio keeps its provider sign-ins and planner keys. Native provider windows and Terminal open on the host. In-app controls work for the same provider types as local mode. A turn running in a provider process attached to the SSH connection may end if the MacBook disconnects. An independently hosted provider session can be reopened when the connection returns.
 
+## Android and iOS
+
+[Turnspan Mobile](mobile/README.md) is an Android-first companion with a shared iOS target. It connects to the Mac over Tailscale and OpenSSH, reads existing sessions and subscription usage, and sends supported follow-ups. Install a Turnspan 0.17 or newer CLI at `~/.local/bin/turnspan` on the Mac for pairing.
+
 ## Compare subscriptions with Analytics
 
 Open **Analytics** on either Mac and choose 7, 30, or 90 days. **Plan costs** stores the monthly USD amount you enter for each account. **Work per $100** divides each selected activity count by the current monthly cost prorated across the period. Cost is approximate when a plan changes mid-period.

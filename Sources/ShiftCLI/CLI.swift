@@ -50,6 +50,7 @@ struct CLI {
         let demo = arguments.contains("--demo")
         switch arguments.first {
         case "--help", "-h", "help": print(help)
+        case "mobile-host": try await MobileHost.serve()
         case HostCommand.request.rawValue: try await HostAccess.serveRequest()
         case HostCommand.provider.rawValue: try HostAccess.serveProvider()
         case "status":
