@@ -1,0 +1,29 @@
+name: iOS Simulator
+on:
+  workflow_dispatch:
+  push:
+    paths: ['mobile/ios/**', 'mobile/lib/**', 'mobile/pubspec.*', '.github/workflows/mobile-ios.yml']
+  pull_request:
+    paths: ['mobile/ios/**', 'mobile/lib/**', 'mobile/pubspec.*', '.github/workflows/mobile-ios.yml']
+permissions:
+  contents: read
+jobs:
+  simulator:
+    runs-on: macos-26
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@835556bdbcaad4a6dc140fd68af2662b10a53df4
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build ios --simulator --debug
+      - run: ditto -c -k --keepParent build/ios/iphonesimulator/Runner.app build/Turnspan-iOS-Simulator.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: turnspan-ios-simulator
+          path: mobile/build/Turnspan-iOS-Simulator.zip
+          if-no-files-found: error
