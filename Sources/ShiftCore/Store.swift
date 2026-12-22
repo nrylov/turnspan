@@ -126,10 +126,17 @@ public struct Store: Sendable {
         defer { close(lock) }
         guard flock(lock, LOCK_EX | LOCK_NB) == 0 else { return try read() }
         defer { flock(lock, LOCK_UN) }
-        let accounts = try discoverAccounts().accounts.filter(\.enabled)
+        let accounts = try discoverAccounts().accounts
+        // Claude Desktop can write transcripts into the default CLI profile regardless of the signed-in desktop account.
+        let claudeInventory = Sessions.ClaudeDesktopInventory(accounts: accounts)
         let outcomes = await withTaskGroup(of: (Account, Result<[RecentSession], Error>).self) { group in
-            for account in accounts {
-                group.addTask { (account, Result { try Sessions.scan(account) }) }
+            for account in accounts where account.enabled {
+                group.addTask {
+                    (account, Result {
+                        if account.provider == .claude { return try Sessions.claude(account, inventory: claudeInventory) }
+                        return try Sessions.scan(account)
+                    })
+                }
             }
             var rows: [(Account, Result<[RecentSession], Error>)] = []
             for await row in group { rows.append(row) }

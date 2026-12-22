@@ -350,6 +350,9 @@ struct DashboardView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var sessionSearch = ""
     @FocusState private var searchFocused: Bool
+    @AppStorage("showSessionHistory") private var showSessionHistory = true
+    @State private var collapsedProviders: Set<Provider> = []
+    @State private var expandedHistoryAccounts: Set<String> = []
     @State private var sessionAccount = ""
     @State private var project = ""
     @State private var addingProject = false
@@ -381,79 +384,17 @@ struct DashboardView: View {
                     .foregroundStyle(.orange).background(Color.orange.opacity(0.09))
                 }
                 Divider().overlay(rule)
-                ZStack {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 25) {
-                            switch page {
-                            case .overview: overview
-                            case .analytics: AnalyticsView(model: model)
-                            case .sessions: sessions
-                            case .coordinator:
-                                CoordinatorView(model: model, project: $project, workspace: $coordinatorWorkspace,
-                                                goal: $coordinatorGoal, open: { item in
-                                    beginCompose(task: item)
-                                }, rotate: { item, session in
-                                    beginCompose(from: session, task: item, rotate: true)
-                                }, lead: { goal, path in
-                                    project = path
-                                    beginCompose(goal: goal)
-                                })
-                            case .accounts: accounts
-                            case .routing: routing
-                            }
+                GeometryReader { geometry in
+                    HStack(spacing: 0) {
+                        workspaceContent
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        if hasSessionHistory && showSessionHistory {
+                            Rectangle().fill(rule).frame(width: 1)
+                            sessionHistory
+                                .frame(width: min(max(geometry.size.width * 0.29, 244), 332))
                         }
-                        .frame(maxWidth: 1250, alignment: .leading)
-                        .padding(24)
-                        .frame(maxWidth: .infinity)
-                    }
-                    .allowsHitTesting(model.sessionPage == nil && activeDraft == nil)
-                    .accessibilityHidden(model.sessionPage != nil || activeDraft != nil)
-                    .opacity(model.sessionPage == nil && activeDraft == nil ? 1 : 0)
-
-                    if let draft = activeDraft {
-                        Compose(model: model, draft: draft, coordinate: { goal, path in
-                            if !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { coordinatorGoal = goal }
-                            if !path.isEmpty { coordinatorWorkspace = path }
-                            activeDraft = nil
-                            closeSession()
-                            page = .coordinator
-                        }, back: {
-                            activeDraft = nil
-                        }, finish: { session in
-                            model.drafts[draft.key] = nil
-                            guard activeDraft === draft else { return }
-                            activeDraft = nil
-                            if let session { model.openSession(session) }
-                        })
-                        .id(draft.key)
-                        .transition(.opacity)
-                    } else if let session = model.sessionPage {
-                        Group {
-                            switch session {
-                            case .muse(let conversation):
-                                MuseSessionView(conversation: conversation, demo: model.demo, back: closeSession, renamed: { title in
-                                    model.save { deck in
-                                        for index in deck.handoffs.indices where deck.handoffs[index].account.id == conversation.session.account.id
-                                            && deck.handoffs[index].sessionID.lowercased() == conversation.session.sessionID.lowercased() {
-                                            deck.handoffs[index].title = title
-                                        }
-                                    }
-                                    Task { await model.scan() }
-                                }) {
-                                    beginCompose(from: conversation.session)
-                                }
-                            case .provider(let controls):
-                                SessionInspector(controls: controls, demo: model.demo, back: closeSession) {
-                                    beginCompose(from: controls.session)
-                                }
-                            }
-                        }
-                        .id(session.id)
-                        .transition(reduceMotion ? .opacity : .offset(x: 24).combined(with: .opacity))
                     }
                 }
-                .clipped()
-                .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: model.sessionPage?.id)
             }
         }
         .background(ink)
@@ -475,6 +416,88 @@ struct DashboardView: View {
         .alert("Turnspan", isPresented: Binding(get: { model.problem != nil }, set: { if !$0 { model.problem = nil } })) {
             Button("OK") { model.problem = nil }
         } message: { Text(model.problem ?? "") }
+    }
+
+    private var hasSessionHistory: Bool { page == .sessions || activeDraft != nil || model.sessionPage != nil }
+
+    private var workspaceContent: some View {
+        ZStack {
+            if page == .sessions && activeDraft == nil && model.sessionPage == nil {
+                workspaceLanding
+            } else if page != .sessions {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 25) {
+                        switch page {
+                        case .overview: overview
+                        case .analytics: AnalyticsView(model: model)
+                        case .sessions: EmptyView()
+                        case .coordinator:
+                            CoordinatorView(model: model, project: $project, workspace: $coordinatorWorkspace,
+                                            goal: $coordinatorGoal, open: { item in
+                                beginCompose(task: item)
+                            }, rotate: { item, session in
+                                beginCompose(from: session, task: item, rotate: true)
+                            }, lead: { goal, path in
+                                project = path
+                                beginCompose(goal: goal)
+                            })
+                        case .accounts: accounts
+                        case .routing: routing
+                        }
+                    }
+                    .frame(maxWidth: 1250, alignment: .leading)
+                    .padding(24)
+                    .frame(maxWidth: .infinity)
+                }
+                .allowsHitTesting(model.sessionPage == nil && activeDraft == nil)
+                .accessibilityHidden(model.sessionPage != nil || activeDraft != nil)
+                .opacity(model.sessionPage == nil && activeDraft == nil ? 1 : 0)
+            }
+
+            if let draft = activeDraft {
+                Compose(model: model, draft: draft, coordinate: { goal, path in
+                    if !goal.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { coordinatorGoal = goal }
+                    if !path.isEmpty { coordinatorWorkspace = path }
+                    activeDraft = nil
+                    closeSession()
+                    page = .coordinator
+                }, back: {
+                    activeDraft = nil
+                }, finish: { session in
+                    model.drafts[draft.key] = nil
+                    guard activeDraft === draft else { return }
+                    activeDraft = nil
+                    if let session { model.openSession(session) }
+                })
+                .id(draft.key)
+                .transition(.opacity)
+            } else if let session = model.sessionPage {
+                Group {
+                    switch session {
+                    case .muse(let conversation):
+                        MuseSessionView(conversation: conversation, demo: model.demo, back: closeSession, renamed: { title in
+                            model.save { deck in
+                                for index in deck.handoffs.indices where deck.handoffs[index].account.id == conversation.session.account.id
+                                    && deck.handoffs[index].sessionID.lowercased() == conversation.session.sessionID.lowercased() {
+                                    deck.handoffs[index].title = title
+                                }
+                            }
+                            Task { await model.scan() }
+                        }) {
+                            beginCompose(from: conversation.session)
+                        }
+                    case .provider(let controls):
+                        SessionInspector(controls: controls, demo: model.demo, back: closeSession) {
+                            beginCompose(from: controls.session)
+                        }
+                    }
+                }
+                .id(session.id)
+                .transition(reduceMotion ? .opacity : .offset(x: 24).combined(with: .opacity))
+            }
+        }
+        .clipped()
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: model.sessionPage?.id)
     }
 
     private func beginCompose(from session: Handoff? = nil, task: DevelopmentTask? = nil, rotate: Bool = false, goal: String? = nil) {
@@ -574,35 +597,16 @@ struct DashboardView: View {
 
     private func projectRow(_ item: WorkspaceProject) -> some View {
         let selected = page == .sessions && item.path == (model.sessionPage?.record.directory ?? project)
-        return VStack(alignment: .leading, spacing: 2) {
-            Button { openProject(item.path) } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: selected ? "folder.fill" : "folder").foregroundStyle(selected ? mint : muted)
-                    Text(item.name).lineLimit(1)
-                    Spacer(minLength: 0)
-                    if selected { Image(systemName: "chevron.down").font(.system(size: 8)).foregroundStyle(muted) }
-                }.font(.system(size: 12, weight: selected ? .semibold : .regular))
-            }.buttonStyle(WorkspaceRowButton(selected: selected)).help(item.path)
-                .contextMenu {
-                    Button("Remove from Projects") { model.save { $0.removeProject(item) } }
-                }
-            if selected {
-                ForEach(projectThreads(item.path)) { group in
-                    groupedSessionRows(group) { recent in
-                        if let thread = recentHandoff(recent) {
-                            let open = model.sessionPage?.record.id == thread.id
-                            Button { openSession(thread) } label: {
-                                HStack(spacing: 7) {
-                                    Image(systemName: thread.account.provider.icon).font(.system(size: 9))
-                                        .frame(width: 13).foregroundStyle(thread.account.provider.tint)
-                                    Text(thread.title).font(.caption).lineLimit(1)
-                                }.frame(maxWidth: .infinity, alignment: .leading)
-                            }.buttonStyle(WorkspaceRowButton(selected: open))
-                                .help(thread.title + " · " + thread.date.formatted())
-                        }
-                    }.padding(.leading, 12)
-                }
-            }
+        return Button { openProject(item.path) } label: {
+            HStack(spacing: 7) {
+                Image(systemName: selected ? "folder.fill" : "folder").foregroundStyle(selected ? mint : muted)
+                Text(item.name).lineLimit(1)
+                Spacer(minLength: 0)
+            }.font(.system(size: 12, weight: selected ? .semibold : .regular))
+        }
+        .buttonStyle(WorkspaceRowButton(selected: selected)).help(item.path)
+        .contextMenu {
+            Button("Remove from Projects") { model.save { $0.removeProject(item) } }
         }
     }
 
@@ -630,6 +634,17 @@ struct DashboardView: View {
             }
             Spacer(minLength: 8)
             if let notice = model.notice { Text(notice).font(.caption).foregroundStyle(mint).lineLimit(1) }
+            if hasSessionHistory {
+                Button {
+                    showSessionHistory.toggle()
+                } label: {
+                    Image(systemName: "sidebar.right")
+                        .foregroundStyle(showSessionHistory ? mint : muted)
+                }
+                .accessibilityLabel(showSessionHistory ? "Hide session history" : "Show session history")
+                .help(showSessionHistory ? "Hide session history" : "Show session history")
+                .keyboardShortcut("r", modifiers: [.command, .shift])
+            }
             Button(action: switchHost) {
                 Label(model.remote == nil ? "This Mac" : model.hostName,
                       systemImage: model.remote == nil ? "desktopcomputer" : "network")
@@ -682,110 +697,186 @@ struct DashboardView: View {
         }
     }
 
-    var sessions: some View {
-        let bookmarked = model.deck.handoffs.reversed().filter {
-            matches($0.title, directory: $0.directory, accountID: $0.account.id)
+    private var workspaceLanding: some View {
+        VStack(spacing: 19) {
+            Image(systemName: project.isEmpty ? "bubble.left.and.text.bubble.right" : "folder")
+                .font(.system(size: 30, weight: .medium))
+                .foregroundStyle(mint)
+                .frame(width: 64, height: 64)
+                .background(mint.opacity(0.09), in: RoundedRectangle(cornerRadius: 17))
+                .accessibilityHidden(true)
+            Text(project.isEmpty ? "Workspace" : (project as NSString).lastPathComponent)
+                .font(.system(size: 30, weight: .semibold))
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+            HStack(spacing: 9) {
+                Button("New session", systemImage: "plus") { beginCompose() }
+                    .buttonStyle(DeckPrimaryButton())
+                Button("Coordinate", systemImage: "point.3.connected.trianglepath.dotted") { page = .coordinator }
+            }
+            if !showSessionHistory {
+                Button("Show session history", systemImage: "sidebar.right") { showSessionHistory = true }
+                    .buttonStyle(.link)
+            }
         }
-        let enabled = Set(model.deck.accounts.filter(\.enabled).map(\.id))
-        let bookmarkIDs = Set(bookmarked.filter { !$0.sessionID.isEmpty }.map {
+        .padding(28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private var sessionHistory: some View {
+        let accounts = model.deck.accounts
+        let enabled = Set(accounts.filter(\.enabled).map(\.id))
+        let recentByID = Dictionary(uniqueKeysWithValues: Sessions.distinct(
+            (model.deck.recentSessions ?? [:]).values.flatMap { $0 }
+        ).map { ($0.id, $0) })
+        let bookmarks = model.deck.handoffs.reversed().compactMap { bookmark -> Handoff? in
+            let identity = Sessions.identity(accountID: bookmark.account.id, reference: bookmark.sessionID)
+            var row = bookmark
+            if row.directory.isEmpty { row.directory = recentByID[identity]?.directory ?? "" }
+            if let account = accounts.first(where: { $0.id == row.account.id }) { row.account = account }
+            return matches(row.title, directory: row.directory, accountID: row.account.id) ? row : nil
+        }
+        let bookmarkIDs = Set(bookmarks.filter { !$0.sessionID.isEmpty }.map {
             Sessions.identity(accountID: $0.account.id, reference: $0.sessionID)
         })
-        let recent = Sessions.grouped((model.deck.recentSessions ?? [:]).values.joined().filter {
+        let recent = Sessions.grouped(recentByID.values.filter {
             enabled.contains($0.accountID) && !bookmarkIDs.contains($0.id)
                 && matches($0.title, directory: $0.directory, accountID: $0.accountID)
         })
-        return VStack(alignment: .leading, spacing: 19) {
-            HStack(alignment: .center, spacing: 10) {
-                if project.isEmpty {
-                    Text("Sessions").font(.system(size: 28, weight: .semibold)).tracking(-0.7)
-                } else {
-                    Text(URL(fileURLWithPath: project).lastPathComponent)
-                        .font(.system(size: 28, weight: .semibold)).tracking(-0.7)
-                        .lineLimit(1).help(project)
-                }
+        let byAccount = Dictionary(grouping: recent, by: \.latest.accountID)
+        let accountsWithErrors = accounts.filter {
+            $0.enabled && (sessionAccount.isEmpty || sessionAccount == $0.id) && model.deck.sessionErrors?[$0.id] != nil
+        }
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Text("Sessions").font(.subheadline.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Button { page = .coordinator } label: { Label("Coordinate", systemImage: "point.3.connected.trianglepath.dotted") }
-                Button { bookmark = true } label: { Label("Bookmark link", systemImage: "bookmark") }
-            }
-            sessionFilters
-            if !bookmarked.isEmpty {
-                sessionSection("Bookmarks and handoffs") {
-                    ForEach(bookmarked) { session in sessionRow(session, recent: false) }
+                Button { bookmark = true } label: { Image(systemName: "bookmark") }
+                    .help("Bookmark a session link").accessibilityLabel("Bookmark link")
+                Button { Task { await model.scan() } } label: {
+                    if model.scanning { ProgressView().controlSize(.small) }
+                    else { Image(systemName: "arrow.clockwise") }
                 }
+                .help("Scan for sessions").accessibilityLabel("Scan for sessions")
+                .disabled(model.demo || model.scanning || model.refreshing)
             }
-            if recent.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Recent sessions").font(.subheadline.weight(.semibold))
-                    Text(model.demo ? "Switch to live data to find your sessions." : "No matching provider sessions.")
-                        .font(.callout).foregroundStyle(muted).padding(.vertical, 10)
-                }
-            } else {
-                sessionSection("Recent sessions") {
-                    ForEach(recent) { group in
-                        groupedSessionRows(group) { session in
-                            if let record = recentHandoff(session) { sessionRow(record, recent: true) }
+            .buttonStyle(.borderless)
+            .padding(.horizontal, 13).padding(.top, 13).padding(.bottom, 9)
+            sessionFilters.padding(.horizontal, 11).padding(.bottom, 10)
+            Divider().overlay(rule)
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 14) {
+                    if !bookmarks.isEmpty {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Label("Bookmarks and handoffs", systemImage: "bookmark")
+                                .font(.caption.weight(.semibold)).foregroundStyle(muted)
+                                .padding(.leading, 6).accessibilityAddTraits(.isHeader)
+                            ForEach(bookmarks) { session in sessionRow(session, recent: false) }
                         }
                     }
-                }
-            }
-            let accountsWithErrors = model.deck.accounts.filter {
-                $0.enabled && (sessionAccount.isEmpty || sessionAccount == $0.id) && model.deck.sessionErrors?[$0.id] != nil
-            }
-            if !accountsWithErrors.isEmpty {
-                DisclosureGroup("Provider scan details") {
-                    ForEach(accountsWithErrors) { account in
-                        if let problem = model.deck.sessionErrors?[account.id] {
-                            Text("\(account.name) · \(problem)").font(.caption).padding(.vertical, 3)
+                    ForEach(Provider.allCases, id: \.self) { provider in
+                        let providerAccounts = accounts.filter { $0.provider == provider && byAccount[$0.id] != nil }
+                        if !providerAccounts.isEmpty {
+                            providerHistory(provider, accounts: providerAccounts, groups: byAccount)
                         }
                     }
-                }.font(.caption).foregroundStyle(muted)
+                    if recent.isEmpty && bookmarks.isEmpty {
+                        Text(model.demo ? "Switch to live data to find your sessions." : "No matching sessions.")
+                            .font(.caption).foregroundStyle(muted).padding(6)
+                    }
+                    if !accountsWithErrors.isEmpty {
+                        DisclosureGroup("Provider scan details") {
+                            ForEach(accountsWithErrors) { account in
+                                if let problem = model.deck.sessionErrors?[account.id] {
+                                    Text("\(account.name) · \(problem)").font(.caption).padding(.vertical, 3)
+                                }
+                            }
+                        }.font(.caption).foregroundStyle(muted).padding(6)
+                    }
+                }
+                .padding(9)
             }
         }
+        .background(rail)
+    }
+
+    private func providerHistory(_ provider: Provider, accounts: [Account],
+                                 groups: [String: [RecentSessionGroup]]) -> some View {
+        let expanded = Binding(
+            get: { !collapsedProviders.contains(provider) },
+            set: { if $0 { collapsedProviders.remove(provider) } else { collapsedProviders.insert(provider) } }
+        )
+        let hasMultipleAccounts = model.deck.accounts.filter { $0.provider == provider && $0.enabled }.count > 1
+        return DisclosureGroup(isExpanded: expanded) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(accounts) { account in
+                    let rows = groups[account.id] ?? []
+                    let expanded = expandedHistoryAccounts.contains(account.id)
+                    let searching = !sessionSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    VStack(alignment: .leading, spacing: 2) {
+                        if hasMultipleAccounts {
+                            Text(account.name).font(.caption2.weight(.semibold)).foregroundStyle(muted)
+                                .padding(.leading, 7).accessibilityAddTraits(.isHeader)
+                        }
+                        ForEach(rows.prefix(expanded || searching ? rows.count : 4)) { group in
+                            groupedSessionRows(group) { recent in
+                                sessionRow(recentHandoff(recent, account: account), recent: true)
+                            }
+                        }
+                        if !searching && rows.count > 4 {
+                            Button(expanded ? "Show fewer" : "Show \(rows.count - 4) more") {
+                                if expanded { expandedHistoryAccounts.remove(account.id) }
+                                else { expandedHistoryAccounts.insert(account.id) }
+                            }
+                            .buttonStyle(.link)
+                            .font(.caption2)
+                            .padding(.leading, 7).padding(.vertical, 2)
+                            .help(account.name)
+                        }
+                    }
+                }
+            }
+            .padding(.top, 4)
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: provider.icon).foregroundStyle(provider.tint)
+                Text(provider.name).foregroundStyle(.primary)
+            }
+            .font(.caption.weight(.semibold))
+            .accessibilityAddTraits(.isHeader)
+        }
+        .padding(.horizontal, 4)
     }
 
     private var sessionFilters: some View {
-        HStack(spacing: 10) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
                 Button { searchFocused = true } label: { Image(systemName: "magnifyingglass").foregroundStyle(muted) }
                     .buttonStyle(.plain).keyboardShortcut("f", modifiers: .command).accessibilityLabel("Focus session search")
-                TextField("Search sessions", text: $sessionSearch)
+                TextField("Find a session", text: $sessionSearch)
                     .textFieldStyle(.plain).focused($searchFocused)
                 if !sessionSearch.isEmpty {
-                    Button { sessionSearch = "" } label: { Image(systemName: "xmark.circle.fill") }
-                        .buttonStyle(.plain).foregroundStyle(muted).accessibilityLabel("Clear search")
+                    Button { sessionSearch = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(muted) }
+                        .buttonStyle(.plain).accessibilityLabel("Clear search")
                 }
-            }.padding(.horizontal, 10).frame(height: 31)
-                .background(panel, in: RoundedRectangle(cornerRadius: 7))
-                .overlay(RoundedRectangle(cornerRadius: 7).strokeBorder(rule))
-            Menu {
-                Button("All projects") { project = "" }
-                Divider()
-                ProjectChoices(deck: model.deck, selection: project) { project = $0.path }
-            } label: {
-                Text(project.isEmpty ? "All projects" : (project as NSString).lastPathComponent)
-            }
-            .fixedSize()
-            .accessibilityLabel("Filter sessions by project")
-            Picker("Account", selection: $sessionAccount) {
-                Text("All accounts").tag("")
-                ForEach(model.deck.accounts.filter(\.enabled)) { Text($0.name).tag($0.id) }
-            }.labelsHidden().fixedSize()
-            Button { Task { await model.scan() } } label: {
-                if model.scanning { ProgressView().controlSize(.small) }
-                else { Image(systemName: "arrow.clockwise") }
-            }.help("Scan for sessions").accessibilityLabel("Scan for sessions")
-                .disabled(model.demo || model.scanning || model.refreshing)
-        }
-    }
-
-    private func sessionSection<Content: View>(_ title: String, @ViewBuilder rows: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(muted)
-                .padding(.leading, 4).accessibilityAddTraits(.isHeader)
-            LazyVStack(spacing: 1) { rows() }
-                .padding(4)
-                .background(panel.opacity(0.55), in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(rule).allowsHitTesting(false))
+            }.padding(.horizontal, 8).frame(height: 29)
+                .background(ink, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(rule))
+            HStack(spacing: 6) {
+                Menu {
+                    Button("All projects") { project = "" }
+                    Divider()
+                    ProjectChoices(deck: model.deck, selection: project) { project = $0.path }
+                } label: {
+                    Text(project.isEmpty ? "All projects" : (project as NSString).lastPathComponent).lineLimit(1)
+                }
+                .accessibilityLabel("Filter sessions by project")
+                Picker("Filter sessions by account", selection: $sessionAccount) {
+                    Text("All accounts").tag("")
+                    ForEach(model.deck.accounts.filter(\.enabled)) { Text($0.name).tag($0.id) }
+                }.labelsHidden()
+            }.controlSize(.small)
         }
     }
 
@@ -805,8 +896,7 @@ struct DashboardView: View {
         }
     }
 
-    private func recentHandoff(_ recent: RecentSession) -> Handoff? {
-        guard let account = model.deck.accounts.first(where: { $0.id == recent.accountID && $0.enabled }) else { return nil }
+    private func recentHandoff(_ recent: RecentSession, account: Account) -> Handoff {
         let bookmark = model.deck.handoffs.first { saved in
             guard saved.account.id == account.id, !saved.sessionID.isEmpty else { return false }
             return Sessions.identity(accountID: account.id, reference: saved.sessionID) == recent.id
@@ -821,14 +911,6 @@ struct DashboardView: View {
         UUID(uuidString: URL(string: reference)?.lastPathComponent ?? reference)
     }
 
-    private func projectThreads(_ path: String) -> [RecentSessionGroup] {
-        let accounts = Set(model.deck.accounts.filter(\.enabled).map(\.id))
-        let recent = (model.deck.recentSessions ?? [:]).values.joined().filter {
-            $0.directory == path && accounts.contains($0.accountID)
-        }
-        return Array(Sessions.grouped(recent).prefix(6))
-    }
-
     private func matches(_ title: String, directory: String, accountID: String) -> Bool {
         let term = sessionSearch.trimmingCharacters(in: .whitespacesAndNewlines)
         return (project.isEmpty || directory == project)
@@ -838,30 +920,36 @@ struct DashboardView: View {
 
     private func sessionRow(_ session: Handoff, recent: Bool) -> some View {
         let folder = URL(fileURLWithPath: session.directory).lastPathComponent
-        let metadata = [session.account.name, project.isEmpty && !session.directory.isEmpty ? folder : nil,
-                        session.options?.model, session.options?.effort?.label].compactMap { $0 }.filter { !$0.isEmpty }
-        return HStack(spacing: 3) {
+        let projectName = project.isEmpty && !session.directory.isEmpty ? folder : nil
+        let source = session.desktop ? "Desktop" : nil
+        let metadata = recent ? [projectName, source] : [session.account.name, projectName, session.options?.model, session.options?.effort?.label]
+        let selected = model.sessionPage.map {
+            !$0.record.sessionID.isEmpty && Sessions.identity(accountID: $0.record.account.id, reference: $0.record.sessionID)
+                == Sessions.identity(accountID: session.account.id, reference: session.sessionID)
+        } ?? false
+        return HStack(spacing: 2) {
             Button {
                 if session.sessionID.isEmpty { reference = session }
                 else { openSession(session) }
             } label: {
-                HStack(spacing: 10) {
-                    ProviderGlyph(provider: session.account.provider, size: 27)
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(session.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                        Text(metadata.joined(separator: " · ")).font(.caption2).foregroundStyle(muted).lineLimit(1)
-                    }
-                    Spacer(minLength: 8)
-                    if session.sessionID.isEmpty {
-                        Text("Add link or ID").font(.caption2).foregroundStyle(mint)
-                    } else {
-                        Text(session.date, style: .relative).font(.caption2).foregroundStyle(muted)
-                            .lineLimit(1).help(session.date.formatted(date: .abbreviated, time: .shortened))
-                    }
-                }.padding(.vertical, 5).frame(maxWidth: .infinity, alignment: .leading)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(session.title).font(.system(size: 12, weight: selected ? .semibold : .medium)).lineLimit(1)
+                    HStack(spacing: 4) {
+                        Text(metadata.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+                            .lineLimit(1)
+                        Spacer(minLength: 2)
+                        if session.sessionID.isEmpty {
+                            Text("Add link or ID").foregroundStyle(mint)
+                        } else {
+                            Text(session.date, style: .relative).lineLimit(1)
+                        }
+                    }.font(.caption2).foregroundStyle(muted)
+                }
+                .padding(.vertical, 4)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .buttonStyle(WorkspaceRowButton())
-            .help([session.title, session.directory].filter { !$0.isEmpty }.joined(separator: " · "))
+            .buttonStyle(WorkspaceRowButton(selected: selected))
+            .help([session.title, session.account.name, session.directory, session.date.formatted()].filter { !$0.isEmpty }.joined(separator: " · "))
             .accessibilityHint(session.sessionID.isEmpty ? "Add link or ID" : "Open in Turnspan")
             Menu {
                 Button("Handoff…") { beginCompose(from: session) }

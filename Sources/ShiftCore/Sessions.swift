@@ -245,9 +245,33 @@ public enum Sessions {
         return home.appending(path: "Library/Application Support/Claude/claude-code-sessions", directoryHint: .isDirectory)
     }
 
-    static func claude(_ account: Account, home: URL = .homeDirectory) throws -> [RecentSession] {
-        let desktop = try claudeDesktop(account, home: home)
-        let desktopIDs = Set(desktop.compactMap(\.cliID))
+    struct ClaudeDesktopSession: Sendable {
+        let session: RecentSession
+        let cliID: String?
+        let archived: Bool
+    }
+
+    struct ClaudeDesktopInventory: Sendable {
+        let sessions: [String: Result<[ClaudeDesktopSession], Error>]
+        let transcriptIDs: Set<String>
+
+        init(accounts: [Account], home: URL = .homeDirectory) {
+            var sessions: [String: Result<[ClaudeDesktopSession], Error>] = [:]
+            var ids = Set<String>()
+            for account in accounts where account.provider == .claude {
+                let result = Result { try claudeDesktop(account, home: home) }
+                sessions[account.id] = result
+                if case .success(let rows) = result { ids.formUnion(rows.compactMap(\.cliID)) }
+            }
+            self.sessions = sessions
+            transcriptIDs = ids
+        }
+    }
+
+    static func claude(_ account: Account, home: URL = .homeDirectory,
+                       inventory: ClaudeDesktopInventory? = nil) throws -> [RecentSession] {
+        let inventory = inventory ?? ClaudeDesktopInventory(accounts: [account], home: home)
+        let desktop = try inventory.sessions[account.id]?.get() ?? []
         let profile = AccountProfiles.profileKey(account, home: home) ?? home.appending(path: ".claude").path
         let projects = URL(fileURLWithPath: profile).appending(path: "projects")
         let fm = FileManager.default
@@ -257,7 +281,7 @@ public enum Sessions {
             for case let file as URL in entries {
                 if entries.level == 2 { entries.skipDescendants() }
                 guard entries.level == 2, file.pathExtension == "jsonl",
-                      let id = uuid(file.deletingPathExtension().lastPathComponent), !desktopIDs.contains(id),
+                      let id = uuid(file.deletingPathExtension().lastPathComponent), !inventory.transcriptIDs.contains(id.lowercased()),
                       let date = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate else { continue }
                 cli.append((file, id, date))
             }
@@ -279,10 +303,10 @@ public enum Sessions {
                 title: title(firstPrompt, nil, fallback: "Claude Code session"),
                 directory: cwd, updated: session.date, desktop: false)
         }
-        return Array(sorted(desktop.map(\.session) + recent).prefix(30))
+        return Array(distinct(desktop.filter { !$0.archived }.map(\.session) + recent).prefix(30))
     }
 
-    private static func claudeDesktop(_ account: Account, home: URL) throws -> [(session: RecentSession, cliID: String?)] {
+    private static func claudeDesktop(_ account: Account, home: URL) throws -> [ClaudeDesktopSession] {
         guard let index = claudeIndex(account, home: home), FileManager.default.fileExists(atPath: index.path) else { return [] }
         guard let entries = FileManager.default.enumerator(at: index, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
                                                             options: [.skipsHiddenFiles, .skipsPackageDescendants]) else {
@@ -294,14 +318,14 @@ public enum Sessions {
                   props.isRegularFile == true, (props.fileSize ?? Int.max) < 1_000_000,
                   let data = try? Data(contentsOf: file),
                   let row = (try? JSONSerialization.jsonObject(with: data)) as? Usage.Object,
-                  row["isArchived"] as? Bool != true,
                   let identifier = row["sessionId"] as? String,
                   identifier.hasPrefix("local_"), uuid(String(identifier.dropFirst(6))) != nil else { return nil }
             let session = RecentSession(accountID: account.id, reference: "claude://claude.ai/epitaxy/\(identifier)",
                                  title: title(row["title"], nil, fallback: "Claude Code session"),
                                  directory: row["cwd"] as? String ?? "",
                                  updated: date(row["lastActivityAt"] ?? row["createdAt"]), desktop: true)
-            return (session, uuid(row["cliSessionId"]))
+            return ClaudeDesktopSession(session: session, cliID: uuid(row["cliSessionId"])?.lowercased(),
+                                        archived: row["isArchived"] as? Bool == true)
         }
     }
 

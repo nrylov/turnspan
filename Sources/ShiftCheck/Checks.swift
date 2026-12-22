@@ -16,6 +16,7 @@ struct ShiftCoreTests {
         checks.testRecentSessionIdentityAndGrouping()
         try checks.testFlexibleAccountProfiles()
         try checks.testDesktopSessionMetadataAndWorkspaceHandoff()
+        try checks.testSecondaryClaudeOwnsDesktopTranscriptsInDefaultCLIProfile()
         try checks.testSessionActivityAndReplyTargets()
         try checks.testAntigravityDesktopDatabase()
         try checks.testManualSessionOptions()
@@ -32,7 +33,7 @@ struct ShiftCoreTests {
         try checks.testGitClaudeAttribution()
         try checks.testTaskRotationPreservesDependencies()
         checks.testSubscriptionLabels()
-        print("27 Turnspan checks passed.")
+        print("28 Turnspan checks passed.")
         let environment = ProcessInfo.processInfo.environment
         if let echo = environment["TURNSPAN_MUSE_ECHO_WRAPPER"] ?? environment["SHIFTDECK_MUSE_ECHO_WRAPPER"] {
             try await checks.testLiveMuseEcho(binary: echo)
@@ -340,6 +341,40 @@ struct ShiftCoreTests {
         let agy = Sessions.antigravityRows("00000000-0000-4000-8000-000000000001   81.3 MB  2026-11-20 14:30  idle  Queue work",
                                            account: Account.standard(.antigravity))
         equal(agy.first?.title, "Queue work")
+    }
+
+    func testSecondaryClaudeOwnsDesktopTranscriptsInDefaultCLIProfile() throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let primary = Account.standard(.claude)
+        let secondaryFolder = home.appending(path: "SecondaryDesktop")
+        var secondary = Account(id: "secondary", provider: .claude, name: "Secondary", plan: "", configDirectory: home.appending(path: "isolated-cli").path)
+        secondary.desktopDataDirectory = secondaryFolder.path
+        let secondaryIndex = secondaryFolder.appending(path: "claude-code-sessions/user/org")
+        let sharedProject = home.appending(path: ".claude/projects/workspace")
+        for folder in [sharedProject, secondaryIndex] {
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+
+        let transferred = "11111111-1111-4111-8111-111111111111"
+        let archived = "22222222-2222-4222-8222-222222222222"
+        let own = "33333333-3333-4333-8333-333333333333"
+        let desktop = "local_44444444-4444-4444-8444-444444444444"
+        for id in [transferred, archived, own] {
+            try Data(#"{"type":"user","message":{"content":"CLI prompt"},"cwd":"/work/project"}"#.utf8)
+                .write(to: sharedProject.appending(path: id + ".jsonl"))
+        }
+        for (id, cliID, isArchived) in [(desktop, transferred, false), ("local_" + archived, archived, true)] {
+            let record: [String: Any] = ["sessionId": id, "cliSessionId": cliID, "title": "Desktop work",
+                                         "cwd": "/work/project", "isArchived": isArchived]
+            try JSONSerialization.data(withJSONObject: record).write(to: secondaryIndex.appending(path: id + ".json"))
+        }
+
+        let inventory = Sessions.ClaudeDesktopInventory(accounts: [primary, secondary], home: home)
+        equal(try Sessions.claude(primary, home: home, inventory: inventory).map(\.reference), [own])
+        let desktopRows = try Sessions.claude(secondary, home: home, inventory: inventory)
+        equal(desktopRows.map(\.reference), ["claude://claude.ai/epitaxy/" + desktop])
+        equal(desktopRows.map(\.accountID), [secondary.id])
     }
 
     func testSessionActivityAndReplyTargets() throws {
