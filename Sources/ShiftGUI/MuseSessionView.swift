@@ -17,6 +17,7 @@ struct MuseSessionView: View {
     @State private var name = ""
     @State private var objective = ""
     @State private var confirmResume = false
+    @State private var confirmTerminalRetry = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -49,6 +50,11 @@ struct MuseSessionView: View {
             Button("Resume saved session") { connect(liveOnly: false) }
         } message: {
             Text("Resume only after the original session has stopped.")
+        }
+        .confirmationDialog("Send another session message?", isPresented: $confirmTerminalRetry, titleVisibility: .visible) {
+            Button("Send again") { Task { await conversation.sendTerminalMessage() } }
+        } message: {
+            Text("Check the original terminal for the previous message or a pending approval before retrying.")
         }
         .sheet(isPresented: $editingGoal) {
             SheetFrame(title: "Muse goal", subtitle: "Muse will work toward this objective in the current project.") {
@@ -298,9 +304,30 @@ struct MuseSessionView: View {
                     }
                 }
             } else {
+                if conversation.canMessageTerminal {
+                    HStack(alignment: .bottom, spacing: 10) {
+                        TextEditor(text: $conversation.draft)
+                            .font(.body).frame(height: 55).padding(4)
+                            .background(ink, in: RoundedRectangle(cornerRadius: 8))
+                            .accessibilityLabel("Message the running Muse terminal")
+                        Button(conversation.working ? "Sending…" : "Send message") {
+                            if conversation.terminalMessageUnconfirmed { confirmTerminalRetry = true }
+                            else { Task { await conversation.sendTerminalMessage() } }
+                        }
+                        .buttonStyle(DeckPrimaryButton())
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .disabled(conversation.working || conversation.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                  || conversation.draft.utf8.count > 8_192 || conversation.draft.contains("\0"))
+                    }
+                    if let status = conversation.terminalMessageStatus {
+                        Text(status).font(.caption).foregroundStyle(mint)
+                    }
+                }
                 HStack {
                     Text(conversation.terminalOnly
-                        ? "Following this terminal session. Send messages in the original Muse window."
+                        ? conversation.canMessageTerminal
+                            ? "Muse may ask you to approve this message in its original terminal."
+                            : "Following this terminal session. Its terminal handles input."
                         : conversation.attachability == true
                             ? "Join the running Muse session from Turnspan."
                             : "Resume a saved conversation to send messages.")

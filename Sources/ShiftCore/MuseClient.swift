@@ -43,6 +43,35 @@ public final class MuseClient {
 
     public func close() { rpc.close() }
 
+    public static func startHosted(_ session: Handoff, prompt: String) async throws -> (session: Handoff, issue: String?) {
+        let id = session.sessionID
+        guard let project = WorkspaceProject(path: session.directory),
+              (try? URL(fileURLWithPath: project.path).resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true else {
+            throw DeckError("Choose an existing Muse project folder.")
+        }
+        let connection = try MuseClient(account: session.account, sessionID: id)
+        defer { connection.close() }
+        _ = try await connection.initialize()
+        let response = try await connection.request("session/start", [
+            "sessionId": id, "commandId": newID(), "workspaceRoot": project.path, "approvalMode": "onRequest"
+        ], timeout: 35)
+        guard let native = response["session"] as? Object, (native["sessionId"] as? String)?.lowercased() == id.lowercased() else {
+            throw DeckError("Muse did not confirm the session ID. Scan sessions before retrying.")
+        }
+        do {
+            let turn = try await connection.request("turn/start", [
+                "sessionId": id, "commandId": newID(), "ifBusy": "queue",
+                "input": [["type": "text", "text": prompt]]
+            ])
+            guard turn["status"] as? String == "accepted" else {
+                return (session, "The session started. Muse did not confirm the first message.")
+            }
+            return (session, nil)
+        } catch {
+            return (session, "The session started. Check it before retrying the first message.")
+        }
+    }
+
     nonisolated public static func newID() -> String {
         var bytes = UUID().uuid
         let ms = UInt64(Date.now.timeIntervalSince1970 * 1000)
@@ -65,5 +94,42 @@ public final class MuseClient {
         let rows = Usage.json(output)?["sessions"] as? [Object] ?? []
         let row = rows.first { ($0["sessionId"] as? String)?.lowercased() == sessionID.lowercased() }
         return row?["attachable"] as? Bool
+    }
+
+    nonisolated static func canMessage(_ account: Account, sessionID: String) -> Bool {
+        guard account.provider == .muse, UUID(uuidString: sessionID) != nil,
+              let output = try? Commands.run(try Commands.binary(account), ["session-message", "list", "--json"],
+                                              account: account, timeout: 5),
+              let rows = Usage.json(output)?["sessions"] as? [Object] else { return false }
+        return rows.contains { ($0["session_id"] as? String)?.lowercased() == sessionID.lowercased() }
+    }
+
+    nonisolated static func message(_ text: String, account: Account, sessionID: String) throws {
+        guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !text.contains("\0"),
+              text.utf8.count <= 8_192 else { throw DeckError("Enter a Muse session message under 8 KB.") }
+        guard canMessage(account, sessionID: sessionID) else {
+            throw DeckError("Muse does not currently list this session as reachable for messages.")
+        }
+        let output: String
+        do {
+            output = try Commands.run(try Commands.binary(account), ["session-message", "send", "--target", sessionID, "--json"],
+                                      account: account, input: text, timeout: 40, acceptOutputOnError: true)
+        } catch {
+            throw DeckError("Muse didn’t confirm delivery. Check the original session before retrying.")
+        }
+        try confirmMessage(output)
+    }
+
+    nonisolated static func confirmMessage(_ output: String) throws {
+        let result = Usage.json(output)
+        switch result?["status"] as? String {
+        case "accepted", "delivered", "queued": return
+        case "target_gone": throw DeckError("The Muse session is no longer reachable.")
+        default:
+            if result?["error_code"] as? String == "sender_unverified" {
+                throw DeckError("Muse couldn’t verify the sender. Check the original terminal for an approval before retrying.")
+            }
+            throw DeckError("Muse didn’t confirm delivery. Check the original session before retrying.")
+        }
     }
 }

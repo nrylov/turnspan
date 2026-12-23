@@ -15,6 +15,7 @@ struct ShiftCoreTests {
         try await checks.testMobileHostScope()
         try checks.testAddedProjectsStaySeparateFromHistory()
         try await checks.testProjectSessionSearch()
+        try checks.testLinkPreviewsAndMuseMessageReceipts()
         checks.testRecentSessionIdentityAndGrouping()
         try checks.testFlexibleAccountProfiles()
         try checks.testDesktopSessionMetadataAndWorkspaceHandoff()
@@ -36,7 +37,7 @@ struct ShiftCoreTests {
         try checks.testGitClaudeAttribution()
         try checks.testTaskRotationPreservesDependencies()
         checks.testSubscriptionLabels()
-        print("31 Turnspan checks passed.")
+        print("32 Turnspan checks passed.")
         let environment = ProcessInfo.processInfo.environment
         if let echo = environment["TURNSPAN_MUSE_ECHO_WRAPPER"] ?? environment["SHIFTDECK_MUSE_ECHO_WRAPPER"] {
             try await checks.testLiveMuseEcho(binary: echo)
@@ -963,5 +964,36 @@ struct ShiftCoreTests {
         equal(result.sessions.map(\.reference), [rootID, worktreeID])
         equal(result.sessions.last?.directory, worktree.appending(path: "Sources").path)
         check(result.issues.isEmpty)
+    }
+
+    func testLinkPreviewsAndMuseMessageReceipts() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let markdown = folder.appending(path: "Design Notes.md")
+        try Data("# Plan".utf8).write(to: markdown)
+        let read = try PreviewFile.read(markdown.path)
+        equal(read.kind, .markdown)
+        equal(String(decoding: read.data, as: UTF8.self), "# Plan")
+        let document = try unwrap(URL(string: "Design%20Notes.md#L4-L7"))
+        equal(PreviewTarget(url: document, workspace: folder.path), .file(path: markdown.path, line: 4))
+        equal(PreviewTarget(url: markdown, workspace: ""), .file(path: markdown.path, line: nil))
+        equal(PreviewTarget(url: try unwrap(URL(string: "README.md:8:2")), workspace: folder.path),
+              .file(path: folder.appending(path: "README.md").path, line: 8))
+        let web = try unwrap(URL(string: "https://example.com/report"))
+        equal(PreviewTarget(url: web, workspace: ""), .web(web))
+        for target in ["javascript:alert(1)", "custom:launch", "file://remote-host/tmp/test.md", "https://user@example.com"] {
+            let url = try unwrap(URL(string: target))
+            check(PreviewTarget(url: url, workspace: folder.path) == nil)
+        }
+        check((try? PreviewFile.read(folder.path)) == nil)
+        let oversized = folder.appending(path: "large.txt")
+        try Data(repeating: 65, count: 512 * 1024 + 1).write(to: oversized)
+        check((try? PreviewFile.read(oversized.path)) == nil)
+        try MuseClient.confirmMessage(#"{"schema_version":1,"status":"accepted"}"#)
+        do {
+            try MuseClient.confirmMessage(#"{"status":"unavailable","error_code":"sender_unverified"}"#)
+            check(false)
+        } catch { check(error.localizedDescription.contains("approval")) }
     }
 }

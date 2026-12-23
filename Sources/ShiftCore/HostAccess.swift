@@ -141,10 +141,13 @@ public enum HostOperation: Codable, Sendable {
     case reply(Handoff, text: String)
     case museTerminalOnly(Account, id: String)
     case museAttachability(Account, id: String)
+    case museCanMessage(Account, id: String)
+    case museMessage(Account, id: String, text: String)
     case project(String)
     case folder(String)
     case handoff(String)
     case readNotes(String)
+    case previewFile(String)
     case launch(Account, Role, title: String, prompt: String, directory: String, desktop: Bool,
                 pasteManually: Bool, options: SessionOptions, plainPrompt: Bool? = nil)
     case startClaude(Handoff, text: String)
@@ -257,6 +260,10 @@ public struct HostAccess: Sendable {
             return try encoder.encode(MuseClient.isTerminalOnly(account, sessionID: id))
         case .museAttachability(let account, let id):
             return try encoder.encode(MuseClient.attachability(account, sessionID: id))
+        case .museCanMessage(let account, let id):
+            return try encoder.encode(MuseClient.canMessage(account, sessionID: id))
+        case .museMessage(let account, let id, let text):
+            try await Task.detached { try MuseClient.message(text, account: account, sessionID: id) }.value
         case .project(let path):
             guard let project = WorkspaceProject(path: path), isDirectory(project.path) else {
                 throw DeckError("Choose an existing project folder on the selected Mac.")
@@ -269,6 +276,8 @@ public struct HostAccess: Sendable {
         case .readNotes(let path):
             let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
             return try encoder.encode(Continuation.readNotes(at: url))
+        case .previewFile(let path):
+            return try encoder.encode(PreviewFile.read(path))
         case let .launch(account, role, title, prompt, directory, desktop, pasteManually, options, plainPrompt):
             let session = try await Launch.start(account: account, role: role, title: title, prompt: prompt,
                 directory: directory, desktop: desktop, pasteManually: pasteManually, options: options, plainPrompt: plainPrompt == true)

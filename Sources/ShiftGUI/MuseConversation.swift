@@ -159,6 +159,9 @@ final class MuseConversation: ObservableObject, Identifiable {
     @Published private(set) var connected = false
     @Published private(set) var connecting = false
     @Published private(set) var attachability: Bool?
+    @Published private(set) var canMessageTerminal = false
+    @Published private(set) var terminalMessageUnconfirmed = false
+    @Published private(set) var terminalMessageStatus: String?
     @Published private(set) var canDrive = false
     @Published private(set) var supportsDriveRequest = false
     var terminalOnly: Bool { attachability == false }
@@ -215,6 +218,9 @@ final class MuseConversation: ObservableObject, Identifiable {
         let reported = try? await registry(account, id: id)
         guard !Task.isCancelled, !connected, !connecting else { return }
         attachability = reported
+        let eligible = reported == false ? (try? await host.call(.museCanMessage(account, id: id), as: Bool.self)) == true : false
+        guard !Task.isCancelled, !connected, !connecting else { return }
+        canMessageTerminal = eligible
         do {
             if host.remote != nil {
                 let snapshot: HostActivity = try await host.call(.activity(saved))
@@ -241,6 +247,26 @@ final class MuseConversation: ObservableObject, Identifiable {
             guard !Task.isCancelled, !connected, !connecting else { return }
             historySource = nil
             watchProblem = error.localizedDescription
+        }
+    }
+
+    func sendTerminalMessage() async {
+        let text = draft
+        guard canMessageTerminal, !working, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              text.utf8.count <= 8_192, !text.contains("\0") else { return }
+        working = true
+        error = nil
+        terminalMessageStatus = "Waiting for Muse to confirm…"
+        defer { working = false }
+        do {
+            try await host.perform(.museMessage(session.account, id: sessionID, text: text))
+            if draft == text { draft = "" }
+            terminalMessageUnconfirmed = false
+            terminalMessageStatus = "Muse accepted the session message."
+        } catch {
+            self.error = error.localizedDescription
+            terminalMessageUnconfirmed = true
+            terminalMessageStatus = nil
         }
     }
 

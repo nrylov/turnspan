@@ -512,6 +512,7 @@ struct DashboardView: View {
                         }
                     }
                 }
+                .modifier(SessionLinkPreview(host: model.host, workspace: session.record.directory))
                 .id(session.id)
                 .transition(reduceMotion ? .opacity : .offset(x: 24).combined(with: .opacity))
             }

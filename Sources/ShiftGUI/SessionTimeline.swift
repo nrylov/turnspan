@@ -203,7 +203,7 @@ struct SessionTimeline: View {
                 }.foregroundStyle(user ? mint : tint).accessibilityAddTraits(.isHeader)
             }
             if user {
-                Text(message.text).textSelection(.enabled)
+                Text(ChatLinks.detect(in: AttributedString(message.text))).textSelection(.enabled)
                     .lineSpacing(3).frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 ChatMarkdown(source: message.text)

@@ -95,7 +95,17 @@ In an MCP client, add a stdio server using the absolute path to Turnspan's CLI. 
 }
 ```
 
-Use **Scan now** or `turnspan sessions --scan` to refresh the session list. An agent can list the shared accounts' sessions and inspect a session's recorded status, checklist, and recent work. Add `--include-messages` to the server arguments if you also want to let the agent request excerpts from the last six messages. The MCP tools are read-only and return locally available activity. Run the server on the Mac hosting the sessions, using SSH stdio in the MCP client if needed.
+Use **Scan now** or `turnspan sessions --scan` to refresh the session list. The default MCP tools are read-only. An agent can list shared accounts’ sessions and inspect status, checklist, and recent work. Add `--include-messages` to allow excerpts from the last six messages.
+
+To enable cross-provider actions, pass a project directory and the write options you want. For example, run this on the Mac that hosts your sessions to let Codex work with one Claude Code and one Muse profile:
+
+```sh
+codex mcp add turnspan -- "$HOME/.local/bin/turnspan" mcp \
+  --account claude-a --account muse --workspace /path/to/project \
+  --allow-reply --allow-start
+```
+
+**Send follow-up** uses the native route reported by the target session, such as Codex queueing, Claude background or Remote Control, or Muse session messaging. **Start session** supports all five providers. Claude Code starts a native background job, Muse starts a hosted session, and Codex, Antigravity, and Grok open their native CLIs on the host. Scan for the provider-assigned ID when a terminal launch returns without one. The same stdio server can be configured in other MCP clients. Use SSH stdio for a remote Mac.
 
 ## Continue work at a quota cutoff
 
@@ -124,6 +134,8 @@ Imported session metadata stays in the same local store as your bookmarks. Disco
 
 Choose **Workspace → Open in Turnspan** to open a conversation in the main window. Turnspan follows the available transcript as the native session continues. **Connect live** joins eligible provider sessions. **Resume saved** is a separate action for sessions that have stopped. **Back** returns to your previous view with the same search and filters. The expandable **Plan** panel follows the agent’s checklist and active work, and **Activity** shows additional tool and subagent records. Use the search menu in the conversation to find or copy the loaded conversation. Active in-app connections and drafts survive navigation while Turnspan is running.
 
+Conversation links open in a preview pane. Web links can also open in your browser. Relative document links follow the session’s working directory, including on a connected Mac. Turnspan renders Markdown and source text and uses macOS Quick Look for PDFs, images, and common office documents. File and line links open at the referenced line. Web previews use a separate, temporary browsing session with scripts off.
+
 - **Codex.** **Connect live** joins a thread already loaded in the selected profile’s Codex daemon. Send, steer, stop, and decide supported command and file approvals from the conversation. Other threads can be followed and accept **Queue follow-up** where Codex supports it. Choose **Turnspan** under **Open in** to start a new session.
 - **Antigravity CLI.** Choose **Turnspan** to start an ACP session, or **Resume saved** to reopen a stopped CLI conversation. Stream replies, stop a turn, and decide tool permissions. Desktop conversations can be followed where local records are available and link back to Antigravity for controls.
 - **Claude.** Turnspan follows the transcript and can queue follow-ups to running Claude Code background jobs matched by conversation ID in the selected account. Open Claude Code for approvals. Existing Claude Desktop conversations can receive follow-ups when Remote Control exposes their session ID and the selected CLI profile matches. Other desktop sessions are available through their local transcripts.
@@ -140,7 +152,7 @@ Use `turnspan inspect ID` in an SSH shell to see activity, or add `--messages` f
 
 Choose Muse under **New session** and leave **Open in** on **Preferred**, or choose **Turnspan**. Review the draft and send it from the in-app chat. It streams replies, formats Markdown, displays tool activity and subagents, and offers one-time approval, input, image attachments, queue, steer, and stop controls. Open the session menu to rename the session, configure a goal, or compact context. Expand the queue to reclaim a pending message or remove it. The Activity sidebar shows context usage, subagents, and background task controls. Replies can include headings, lists, tables, links, and code blocks with a copy button. The original Muse sandbox and approval policy still apply.
 
-For an existing Muse session, choose **Workspace → Open in Turnspan**. **Connect live** joins an attachable native session by reading its current state and subscribing to updates. The original client can stay open. Use **Request controls** to ask Muse to grant sending and steering to Turnspan. If Muse keeps control in the original client, the live view stays connected. Turnspan follows terminal-only sessions from their transcripts, while the original terminal handles messages and approvals. Use **Resume saved** for a session that has stopped. Going back to the session list keeps an active Turnspan connection open.
+For an existing Muse session, choose **Workspace → Open in Turnspan**. **Connect live** joins an attachable native session by reading its current state and subscribing to updates. The original client can stay open. Use **Request controls** to ask Muse to grant sending and steering to Turnspan. If Muse keeps control in the original client, the live view stays connected. Terminal-only sessions remain visible from their transcripts. When Muse lists one as reachable, **Send message** uses its native session-messaging command. Muse can require an approval or reject an unverified sender. Steering and tool approvals for terminal-only sessions stay in Muse. Use **Resume saved** for a session that has stopped.
 
 - [Muse Code session protocol](https://dev.meta.ai/docs/muse-code)
 - [Muse session hosting and attachment](https://dev.meta.ai/docs/muse-code/changelog)

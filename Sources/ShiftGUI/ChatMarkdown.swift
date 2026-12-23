@@ -8,9 +8,6 @@ struct ChatMarkdown: View {
     var body: some View {
         MarkdownBlocks(nodes: Array(Document(parsing: source).children))
             .textSelection(.enabled)
-            .environment(\.openURL, OpenURLAction { url in
-                ["https", "http"].contains(url.scheme?.lowercased() ?? "") ? .systemAction : .discarded
-            })
     }
 }
 
@@ -56,7 +53,7 @@ private struct MarkdownBlocks: View {
     private func inline(_ text: String) -> SwiftUI.Text {
         let source = text.trimmingCharacters(in: .newlines)
         let rich = try? AttributedString(markdown: source, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
-        return SwiftUI.Text(rich ?? AttributedString(source))
+        return SwiftUI.Text(ChatLinks.detect(in: rich ?? AttributedString(source)))
     }
 
     private func listBody(_ items: [any Markup], start: Int?) -> some View {
@@ -92,6 +89,31 @@ private struct MarkdownBlocks: View {
                     .frame(maxWidth: 280, alignment: .leading)
             }
         }
+    }
+}
+
+enum ChatLinks {
+    private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
+
+    static func detect(in source: AttributedString) -> AttributedString {
+        // Keep explicit Markdown links and make plain HTTP(S) URLs clickable as well.
+        var result = source
+        let string = String(source.characters)
+        for match in detector?.matches(in: string, range: NSRange(string.startIndex..., in: string)) ?? [] {
+            guard let url = match.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+                  let span = Range(match.range, in: source),
+                  !source[span].runs.contains(where: { $0.link != nil || $0.inlinePresentationIntent?.contains(.code) == true })
+            else { continue }
+            result[span].link = url
+        }
+        for run in source.runs where run.link == nil && run.inlinePresentationIntent?.contains(.code) == true {
+            let file = String(source[run.range].characters)
+            if file.wholeMatch(of: #/(?:[\w.\-]+\/|\/)*[\w.\-]+\.[A-Za-z0-9]+(?::[1-9][0-9]*(?::[0-9]+)?)?/#) != nil,
+               let url = URL(string: file.hasPrefix("/") ? file : "./" + file) {
+                result[run.range].link = url
+            }
+        }
+        return result
     }
 }
 

@@ -12,6 +12,7 @@ Usage
   turnspan pin TITLE URL [--account ID]   Save a provider session link
   turnspan accounts           List enabled account IDs
   turnspan mcp --account ID   Share session status over local MCP
+    --workspace DIR --allow-reply --allow-start   Opt in to project-scoped writes
   turnspan sessions [--scan | --project DIR]   List recent or project sessions
   turnspan inspect ID [--messages]   Inspect a locally discovered session
   turnspan cutoff ID PERCENT    Update a subscription cutoff
@@ -108,7 +109,7 @@ struct CLI {
                 print("\(clean(account.id))  ·  \(clean(account.name))")
             }
         case "mcp":
-            try SessionMCP(store: store, arguments: Array(arguments.dropFirst())).run()
+            try await SessionMCP(store: store, arguments: Array(arguments.dropFirst())).run()
         case "sessions":
             if arguments.dropFirst().first == "--project" {
                 guard arguments.count == 3 else { throw DeckError("Usage: turnspan sessions --project DIR") }

@@ -80,10 +80,11 @@ public enum SessionReply: Sendable {
     case codex(String)
     case claude(String)
     case claudeBackground
+    case museMessage(String)
 
     public var queuesFollowUp: Bool {
         switch self {
-        case .codex, .claudeBackground: true
+        case .codex, .claudeBackground, .museMessage: true
         case .claude: false
         }
     }
@@ -122,12 +123,20 @@ public struct ActivityReader: Sendable {
             return Self(session: session, reply: nil, file: file, workerDirectory: nil, initialStatus: nil, antigravityDB: db)
         case .muse:
             guard let id = identifier(session.sessionID) else { throw DeckError("A Muse session ID is needed to read activity.") }
-            let metadata = try Commands.rpc(account, arguments: ["serve"], method: "session/read",
+            let reply: SessionReply? = MuseClient.canMessage(account, sessionID: id) ? .museMessage(id) : nil
+            let metadata: Usage.Object
+            do {
+                metadata = try Commands.rpc(account, arguments: ["serve"], method: "session/read",
                                             params: ["sessionId": id, "excludeItems": true])
+            } catch {
+                guard reply != nil else { throw error }
+                metadata = [:]
+            }
             let state = metadata["session"] as? Usage.Object ?? [:]
             let path = (state["path"] as? String).map { URL(fileURLWithPath: $0) }
             let file = path.map { $0.lastPathComponent == "session.jsonl" ? $0 : $0.appending(path: "session.jsonl") }
-            return Self(session: session, reply: nil, file: file, workerDirectory: nil, initialStatus: "Saved session", antigravityDB: nil)
+            return Self(session: session, reply: reply, file: file, workerDirectory: nil,
+                        initialStatus: reply == nil ? "Saved session" : "Running in Muse", antigravityDB: nil)
         case .grok:
             guard let id = identifier(session.sessionID) else { throw DeckError("Add a Grok session UUID.") }
             let folder = Sessions.grokDirectory(id: id, home: home)
@@ -208,6 +217,8 @@ public struct ActivityReader: Sendable {
         }
         let account = session.account
         switch reply {
+        case .museMessage(let id):
+            try MuseClient.message(text, account: account, sessionID: id)
         case .claudeBackground:
             try ClaudeBackground.queue(text, in: session)
         case .codex(let id):
