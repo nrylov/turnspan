@@ -39,7 +39,7 @@ struct ShiftCoreTests {
         let environment = ProcessInfo.processInfo.environment
         if let echo = environment["TURNSPAN_MUSE_ECHO_WRAPPER"] ?? environment["SHIFTDECK_MUSE_ECHO_WRAPPER"] {
             try await checks.testLiveMuseEcho(binary: echo)
-            print("Muse streaming and same-session reattach passed.")
+            print("Muse streaming and live control from a second client passed.")
         }
     }
 
@@ -691,7 +691,8 @@ struct ShiftCoreTests {
         let id = MuseClient.newID()
         let owner = try MuseClient(account: account, sessionID: id)
         defer { owner.close() }
-        try await owner.initialize()
+        let ownerSupportsDrive = try await owner.initialize()
+        check(ownerSupportsDrive)
         let start = try await owner.request("session/start", [
             "sessionId": id, "commandId": MuseClient.newID(), "approvalMode": "onRequest",
             "workspaceRoot": FileManager.default.temporaryDirectory.path
@@ -728,17 +729,31 @@ struct ShiftCoreTests {
 
         let peer = try MuseClient(account: account, sessionID: id)
         defer { peer.close() }
-        try await peer.initialize()
-        let reopened = try await peer.request("session/resume", [
-            "sessionId": id, "commandId": MuseClient.newID(), "history": "snapshot"
+        let peerSupportsDrive = try await peer.initialize()
+        check(peerSupportsDrive)
+        let reopened = try await peer.request("session/read", [
+            "sessionId": id, "excludeItems": false
         ])
         equal((reopened["session"] as? MuseClient.Object)?["sessionId"] as? String, id)
         equal((reopened["session"] as? MuseClient.Object)?["name"] as? String, canonicalName)
         let history = try unwrap(reopened["history"] as? MuseClient.Object)
-        equal(history["mode"] as? String, "snapshot")
-        let snapshot = try unwrap((history["snapshot"] as? MuseClient.Object)?["state"] as? MuseClient.Object)
-        let items = try unwrap(snapshot["items"] as? [MuseClient.Object])
+        let snapshot = (history["snapshot"] as? MuseClient.Object)?["state"] as? MuseClient.Object
+        let items = try unwrap(history["items"] as? [MuseClient.Object] ?? snapshot?["items"] as? [MuseClient.Object])
         check(items.contains { $0["kind"] as? String == "agentMessage" })
+        let head = try unwrap(reopened["viewCursor"] as? String)
+        _ = try await peer.request("view/subscribe", ["sessionId": id, "after": head])
+        let controls = try await peer.request("session/requestDrive", ["sessionId": id])
+        equal(controls["status"] as? String, "granted")
+        completed = false
+        finalAnswer = nil
+        _ = try await peer.request("turn/start", [
+            "sessionId": id, "commandId": MuseClient.newID(), "ifBusy": "queue",
+            "input": [["type": "text", "text": "Echo from the second Turnspan client."]]
+        ])
+        let attachDeadline = Date.now.addingTimeInterval(10)
+        while !completed, Date.now < attachDeadline { try await Task.sleep(for: .milliseconds(50)) }
+        check(completed)
+        check(finalAnswer?.contains("second Turnspan client") == true)
     }
 
     func testPlannerModelPresets() {

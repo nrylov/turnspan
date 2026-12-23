@@ -306,7 +306,7 @@ final class MuseConversation: ObservableObject, Identifiable {
             }
             let initial = answer["history"] as? MuseClient.Object
             let snapshot = (initial?["snapshot"] as? MuseClient.Object)?["state"] as? MuseClient.Object
-            let savedItems = (initial?["items"] ?? snapshot?["items"]) as? [MuseClient.Object] ?? []
+            let savedItems = initial?["items"] as? [MuseClient.Object] ?? snapshot?["items"] as? [MuseClient.Object] ?? []
             items = Array(savedItems.compactMap(MuseItem.init).filter(\.isVisible).suffix(120))
             if let list = snapshot?["todoList"] as? MuseClient.Object { replaceChecklist(list) }
             if let snapshot {

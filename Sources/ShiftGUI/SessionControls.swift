@@ -58,7 +58,7 @@ final class SessionControls: ObservableObject {
     }
 
     var canConnectLive: Bool {
-        isCodex && session.account.configDirectory.isEmpty
+        isCodex
     }
 
     init(session: Handoff, draft: String = "", host: HostAccess = HostAccess()) {
