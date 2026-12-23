@@ -1,0 +1,168 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:turnspan_mobile/connection.dart';
+import 'package:turnspan_mobile/session_data.dart';
+import 'package:turnspan_mobile/session_directory.dart';
+import 'package:turnspan_mobile/session_page.dart';
+
+const session = {
+  'title': 'Fixture session',
+  'reference': 'fixture-ref',
+  'accountID': 'secondary',
+  'project': 'Web app',
+};
+
+class FixtureConnection implements StudioConnection {
+  Completer<void>? pending;
+  Object? failure;
+  int attempts = 0;
+  bool canReply = true;
+
+  @override
+  Future<Json> snapshot({bool scan = false}) async => {};
+
+  @override
+  Future<Json> activity(Json session) async => {
+    'status': 'Working in Claude Code',
+    'canReply': canReply,
+    'messages': [
+      {'id': '1', 'author': 'Claude', 'text': 'Fixture reply'},
+    ],
+  };
+
+  @override
+  Future<void> reply(Json session, String text) async {
+    expect(session['reference'], 'fixture-ref');
+    attempts++;
+    if (failure case final Object problem) throw problem;
+    await pending?.future;
+  }
+}
+
+void main() {
+  test('matches words across the title, provider and project', () {
+    final accounts = {
+      'secondary': {'name': 'Claude · Secondary', 'provider': 'Claude Code'},
+    };
+    expect(
+      matchingSessions([session], accounts, query: 'secondary web fixture'),
+      [session],
+    );
+    expect(
+      matchingSessions(
+        [session],
+        accounts,
+        query: 'fixture',
+        project: 'Server',
+      ),
+      isEmpty,
+    );
+  });
+
+  test('keeps an uncertain draft and requires an explicit retry', () async {
+    final fixture = FixtureConnection()..failure = StateError('Disconnected');
+    final draft = SessionDraft()..edit('Continue');
+    await draft.send(fixture, session);
+    expect(draft.text, 'Continue');
+    expect(draft.state, FollowUpState.unconfirmed);
+    await draft.send(fixture, session);
+    expect(fixture.attempts, 1);
+    fixture.failure = null;
+    await draft.send(fixture, session, confirmRetry: true);
+    expect(fixture.attempts, 2);
+    expect(draft.state, FollowUpState.accepted);
+    expect(draft.text, isEmpty);
+  });
+
+  test(
+    'stores drafts by account and prevents duplicate in-flight sends',
+    () async {
+      final cached = SessionDrafts();
+      final draft = cached.forSession(session)..edit('One message');
+      final other = cached.forSession({...session, 'accountID': 'primary'});
+      expect(other.text, isEmpty);
+      final fixture = FixtureConnection()..pending = Completer<void>();
+      final first = draft.send(fixture, session);
+      await draft.send(fixture, session);
+      expect(fixture.attempts, 1);
+      fixture.pending!.complete();
+      await first;
+      expect(draft.state, FollowUpState.accepted);
+    },
+  );
+
+  testWidgets('draft survives closing and reopening the conversation', (
+    tester,
+  ) async {
+    final draft = SessionDraft();
+    final connection = FixtureConnection();
+    Future<void> show() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: SessionPage(
+            studio: connection,
+            session: session,
+            compose: draft,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await show();
+    await tester.enterText(find.byType(TextField), 'An unfinished message');
+    await tester.pumpWidget(const SizedBox());
+    await show();
+    expect(find.text('An unfinished message'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('saved and draft sessions appear once on a narrow screen', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(340, 680);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final drafts = SessionDrafts();
+    drafts.forSession(session).edit('Unfinished');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SessionDirectory(
+            snapshot: {
+              'accounts': [
+                {
+                  'id': 'secondary',
+                  'name': 'Claude · Secondary',
+                  'provider': 'Claude Code',
+                },
+              ],
+              'sessions': [
+                {...session, 'bookmarked': true},
+                {
+                  ...session,
+                  'title': 'A saved session',
+                  'reference': 'saved-ref',
+                  'bookmarked': true,
+                },
+              ],
+            },
+            drafts: drafts,
+            refresh: () async {},
+            open: (_, _) async {},
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Drafts'), findsOneWidget);
+    expect(find.text('Saved'), findsOneWidget);
+    expect(find.text('Fixture session'), findsOneWidget);
+    await tester.tap(find.byTooltip('Filter sessions'));
+    await tester.pumpAndSettle();
+    expect(find.text('Apply filters'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+}

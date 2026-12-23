@@ -2,6 +2,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'connection.dart';
+import 'session_data.dart';
+import 'session_directory.dart';
 import 'session_page.dart';
 
 const mint = Color(0xff83ebbf);
@@ -47,14 +49,14 @@ class StudioHome extends StatefulWidget {
 
 class _StudioHomeState extends State<StudioHome> {
   final keys = PairingStore();
-  final search = TextEditingController();
+  SessionDrafts drafts = SessionDrafts();
+  final storage = PageStorageBucket();
   StudioSettings? settings;
   StudioConnection? studio;
   Json? snapshot;
   String? error;
   bool loading = true;
   int tab = 0;
-  String? account;
 
   @override
   void initState() {
@@ -83,11 +85,15 @@ class _StudioHomeState extends State<StudioHome> {
 
   void use(StudioSettings value) {
     setState(() {
+      final previous = settings;
+      if (previous?.fingerprint != value.fingerprint ||
+          previous?.username != value.username) {
+        drafts = SessionDrafts();
+      }
       settings = value;
       studio = SSHStudio(value, keys);
       snapshot = null;
       loading = false;
-      account = null;
     });
     refresh();
   }
@@ -117,12 +123,6 @@ class _StudioHomeState extends State<StudioHome> {
       MaterialPageRoute(builder: (_) => PairStudio(keys, existing: settings)),
     );
     if (value != null && mounted) use(value);
-  }
-
-  @override
-  void dispose() {
-    search.dispose();
-    super.dispose();
   }
 
   @override
@@ -199,18 +199,54 @@ class _StudioHomeState extends State<StudioHome> {
                         ),
                         const SizedBox(height: 24),
                         FilledButton(
-                          onPressed: loading ? null : connect,
+                          onPressed: loading
+                              ? null
+                              : settings == null
+                              ? connect
+                              : refresh,
                           child: Text(
                             settings == null
                                 ? 'Pair a Mac'
-                                : 'Connection settings',
+                                : 'Retry connection',
                           ),
                         ),
+                        if (settings != null && !loading)
+                          TextButton(
+                            onPressed: connect,
+                            child: const Text('Connection settings'),
+                          ),
                       ],
                     ),
                   ),
                 ),
-                _ => tab == 0 ? sessionsView(snapshot) : usageView(snapshot),
+                _ => PageStorage(
+                  bucket: storage,
+                  child: IndexedStack(
+                    index: tab,
+                    children: [
+                      SessionDirectory(
+                        snapshot: snapshot,
+                        drafts: drafts,
+                        refresh: refresh,
+                        open: (session, account) async {
+                          final connection = studio;
+                          if (connection == null) return;
+                          await Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) => SessionPage(
+                                studio: connection,
+                                session: session,
+                                accountName: account?['name'] as String?,
+                                compose: drafts.forSession(session),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      usageView(snapshot),
+                    ],
+                  ),
+                ),
               },
             ),
           ],
@@ -230,126 +266,6 @@ class _StudioHomeState extends State<StudioHome> {
           ),
         ],
       ),
-    );
-  }
-
-  Widget sessionsView(Json snapshot) {
-    final accounts = {
-      for (final item in jsonRows(snapshot['accounts']))
-        item['id'] as String: item,
-    };
-    final term = search.text.trim().toLowerCase();
-    final sessions = jsonRows(snapshot['sessions']).where((item) {
-      final accountID = item['accountID'] as String;
-      return (account == null || accountID == account) &&
-          [item['title'], item['project'], accounts[accountID]?['name']].any(
-            (value) => value is String && value.toLowerCase().contains(term),
-          );
-    });
-    final groups = <String, List<Json>>{};
-    for (final item in sessions) {
-      final profile = accounts[item['accountID']];
-      groups
-          .putIfAbsent(profile?['provider'] as String? ?? 'Sessions', () => [])
-          .add(item);
-    }
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
-          child: TextField(
-            controller: search,
-            onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(
-              hintText: 'Find a session',
-              prefixIcon: Icon(Icons.search),
-            ),
-          ),
-        ),
-        SizedBox(
-          height: 54,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            children: [
-              ChoiceChip(
-                label: const Text('All accounts'),
-                selected: account == null,
-                onSelected: (_) => setState(() => account = null),
-              ),
-              for (final entry in accounts.entries)
-                Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: ChoiceChip(
-                    label: Text(entry.value['name'] as String),
-                    selected: account == entry.key,
-                    onSelected: (selected) =>
-                        setState(() => account = selected ? entry.key : null),
-                  ),
-                ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: RefreshIndicator(
-            onRefresh: refresh,
-            child: ListView(
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-              children: [
-                if (groups.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.all(20),
-                    child: Text('No matching sessions.'),
-                  ),
-                for (final group in groups.entries)
-                  Card(
-                    child: ExpansionTile(
-                      key: PageStorageKey(group.key),
-                      initiallyExpanded: true,
-                      title: Text(group.key),
-                      subtitle: Text('${group.value.length} sessions'),
-                      shape: const Border(),
-                      children: [
-                        for (final item in group.value)
-                          ListTile(
-                            leading: Icon(
-                              item['bookmarked'] == true
-                                  ? Icons.bookmark_outline
-                                  : Icons.chat_bubble_outline,
-                              size: 19,
-                            ),
-                            title: Text(
-                              item['title'] as String,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            subtitle: Text(
-                              [
-                                    accounts[item['accountID']]?['name'],
-                                    item['project'],
-                                  ]
-                                  .whereType<String>()
-                                  .where((value) => value.isNotEmpty)
-                                  .join(' · '),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            onTap: () => Navigator.of(context).push<void>(
-                              MaterialPageRoute(
-                                builder: (_) =>
-                                    SessionPage(studio: studio!, session: item),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ],
     );
   }
 
