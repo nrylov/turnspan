@@ -154,6 +154,8 @@ Choose Muse under **New session** and leave **Open in** on **Preferred**, or cho
 
 For an existing Muse session, choose **Workspace → Open in Turnspan**. **Connect live** joins an attachable native session by reading its current state and subscribing to updates. The original client can stay open. Use **Request controls** to ask Muse to grant sending and steering to Turnspan. If Muse keeps control in the original client, the live view stays connected. Terminal-only sessions remain visible from their transcripts. When Muse lists one as reachable, **Send message** uses its native session-messaging command. Muse can require an approval or reject an unverified sender. Steering and tool approvals for terminal-only sessions stay in Muse. Use **Resume saved** for a session that has stopped.
 
+To start from the terminal with live attachment available, run `turnspan muse` in your project folder. It starts Muse on a provider-owned host and opens Turnspan’s text client on the same session. In the Mac app, choose the session and **Connect live**. Use `/controls` to request control back in the terminal, and `/quit` to detach. Review tool approvals and answer agent questions in the Mac app. Use `--workspace DIR` or `--account ID` to select a different workspace or profile.
+
 - [Muse Code session protocol](https://dev.meta.ai/docs/muse-code)
 - [Muse session hosting and attachment](https://dev.meta.ai/docs/muse-code/changelog)
 

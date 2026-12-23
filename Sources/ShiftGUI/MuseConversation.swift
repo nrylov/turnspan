@@ -197,6 +197,7 @@ final class MuseConversation: ObservableObject, Identifiable {
     private let sessionID: String
     let host: HostAccess
     private var historySource: ActivityReader?
+    private var didLoadPromptHistory = false
     private var sidebarTask: Task<Void, Never>?
     private var settledQueuedTurns: Set<String> = []
     private var driveRevision = 0
@@ -221,33 +222,45 @@ final class MuseConversation: ObservableObject, Identifiable {
         let eligible = reported == false ? (try? await host.call(.museCanMessage(account, id: id), as: Bool.self)) == true : false
         guard !Task.isCancelled, !connected, !connecting else { return }
         canMessageTerminal = eligible
+        let expand = !didLoadPromptHistory
+        let knownIntents = history.contains { $0.id.hasPrefix("muse-input:") }
         do {
             if host.remote != nil {
-                let snapshot: HostActivity = try await host.call(.activity(saved))
-                guard !connected, !connecting else { return }
-                history = snapshot.activity.messages
-                historyWork = snapshot.activity.work
-                if let plan = snapshot.activity.checklist { checklist = plan }
-                status = terminalOnly ? "Running in Muse Terminal" : snapshot.activity.status
-                watchProblem = nil
-                return
+                let operation = HostOperation.museActivity(saved, expandHistory: expand, knownIntents: knownIntents)
+                let snapshot: HostActivity
+                do { snapshot = try await host.call(operation) }
+                catch { snapshot = try await host.call(.activity(saved)) }
+                guard !Task.isCancelled, !connected, !connecting else { return }
+                applySavedActivity(snapshot.activity)
+            } else {
+                if historySource == nil {
+                    historySource = try await Task.detached { try ActivityReader.connect(saved) }.value
+                }
+                guard let source = historySource else { return }
+                let activity = try await Task.detached {
+                    try source.read(expandMuseHistory: expand, knownMuseIntents: knownIntents)
+                }.value
+                guard !Task.isCancelled, !connected, !connecting else { return }
+                applySavedActivity(activity)
             }
-            if historySource == nil {
-                historySource = try await Task.detached { try ActivityReader.connect(saved) }.value
-            }
-            guard let source = historySource else { return }
-            let activity = try await Task.detached { try source.read() }.value
-            guard !connected, !connecting else { return }
-            history = activity.messages
-            historyWork = activity.work
-            if let plan = activity.checklist { checklist = plan }
-            status = terminalOnly ? "Running in Muse Terminal" : activity.status
-            watchProblem = nil
         } catch {
             guard !Task.isCancelled, !connected, !connecting else { return }
             historySource = nil
             watchProblem = error.localizedDescription
         }
+    }
+
+    private func applySavedActivity(_ activity: SessionActivity) {
+        let currentIDs = Set(activity.messages.map(\.id))
+        let earlier = history.filter { $0.author == "You" && !currentIDs.contains($0.id) }
+        let latestPrompts = (earlier + activity.messages.filter { $0.author == "You" })
+            .sorted { ($0.date ?? .distantPast) < ($1.date ?? .distantPast) }.suffix(24)
+        history = activity.messages.filter { $0.author != "You" } + latestPrompts
+        historyWork = activity.work
+        if let plan = activity.checklist { checklist = plan }
+        status = terminalOnly ? "Running in Muse Terminal" : activity.status
+        didLoadPromptHistory = true
+        watchProblem = nil
     }
 
     func sendTerminalMessage() async {

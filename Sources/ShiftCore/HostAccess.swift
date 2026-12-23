@@ -138,6 +138,7 @@ public enum HostOperation: Codable, Sendable {
     case commit(revision: String, deck: Deck)
     case models(Account)
     case activity(Handoff)
+    case museActivity(Handoff, expandHistory: Bool, knownIntents: Bool)
     case reply(Handoff, text: String)
     case museTerminalOnly(Account, id: String)
     case museAttachability(Account, id: String)
@@ -255,6 +256,11 @@ public struct HostAccess: Sendable {
             let reader = try ActivityReader.connect(session)
             return try encoder.encode(HostActivity(activity: reader.read(), canReply: reader.reply != nil,
                                                    queuesReply: reader.reply?.queuesFollowUp))
+        case .museActivity(let session, let expandHistory, let knownIntents):
+            guard session.account.provider == .muse else { throw DeckError("Choose a Muse session.") }
+            let reader = try ActivityReader.connect(session)
+            return try encoder.encode(HostActivity(activity: reader.read(expandMuseHistory: expandHistory, knownMuseIntents: knownIntents),
+                                                   canReply: reader.reply != nil, queuesReply: reader.reply?.queuesFollowUp))
         case .reply(let session, let text): try ActivityReader.connect(session).send(text)
         case .museTerminalOnly(let account, let id):
             return try encoder.encode(MuseClient.isTerminalOnly(account, sessionID: id))

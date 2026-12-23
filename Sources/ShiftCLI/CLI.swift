@@ -14,6 +14,8 @@ Usage
   turnspan mcp --account ID   Share session status over local MCP
     --workspace DIR --allow-reply --allow-start   Opt in to project-scoped writes
   turnspan sessions [--scan | --project DIR]   List recent or project sessions
+  turnspan muse [--workspace DIR] [--account ID]   Start Muse shared with Turnspan
+  turnspan muse --attach SESSION [--account ID]   Follow a live shared Muse session
   turnspan inspect ID [--messages]   Inspect a locally discovered session
   turnspan cutoff ID PERCENT    Update a subscription cutoff
   turnspan usage ID PERCENT [LABEL] [RESET-ISO8601]
@@ -110,6 +112,8 @@ struct CLI {
             }
         case "mcp":
             try await SessionMCP(store: store, arguments: Array(arguments.dropFirst())).run()
+        case "muse":
+            try await sharedMuse(store: store, arguments: Array(arguments.dropFirst()))
         case "sessions":
             if arguments.dropFirst().first == "--project" {
                 guard arguments.count == 3 else { throw DeckError("Usage: turnspan sessions --project DIR") }
@@ -207,6 +211,43 @@ struct CLI {
             try await watch(store, demo: demo)
         default: throw DeckError(help)
         }
+    }
+
+    private static func sharedMuse(store: Store, arguments: [String]) async throws {
+        guard isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1 else {
+            throw DeckError("Run turnspan muse in an interactive terminal.")
+        }
+        var path = FileManager.default.currentDirectoryPath
+        var accountID: String?
+        var attachID: String?
+        var options = arguments[...]
+        while let key = options.popFirst() {
+            guard let value = options.popFirst() else { throw DeckError("Supply a value for \(key).") }
+            switch key {
+            case "--workspace":
+                path = URL(fileURLWithPath: (value as NSString).expandingTildeInPath).absoluteURL.path
+            case "--account": accountID = value
+            case "--attach":
+                guard UUID(uuidString: value) != nil else { throw DeckError("Use the exact Muse session ID.") }
+                attachID = value.lowercased()
+            default: throw DeckError("Use turnspan muse [--workspace DIR | --attach SESSION] [--account ID].")
+            }
+        }
+        let accounts = try store.read().accounts.filter { $0.enabled && $0.provider == .muse }
+        guard let account = accountID.flatMap({ id in accounts.first { $0.id == id } })
+                ?? (accountID == nil && accounts.count == 1 ? accounts.first : nil),
+              let project = WorkspaceProject(path: path) else {
+            throw DeckError("Choose an enabled Muse account and an existing project folder.")
+        }
+        var record = Handoff(account: account, role: .implementer, title: "\(project.name) · Muse",
+                             directory: project.path, desktop: false)
+        if let attachID {
+            guard try MuseClient.attachability(account, sessionID: attachID) == true else {
+                throw DeckError("Muse does not expose a live attachment for this session. Keep the original client running.")
+            }
+        }
+        record.sessionID = attachID ?? MuseClient.newID()
+        try await SharedMuseTerminal.run(record: record, store: store, attaching: attachID != nil)
     }
 
     static func runAgent(_ arguments: [String], store: Store) async throws {

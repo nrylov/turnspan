@@ -135,7 +135,18 @@ public enum Launch {
             if attachable == false {
                 throw DeckError("This session is already running in Muse's terminal. Switch to that window, or exit the session there before resuming.")
             }
-            try await terminal(account, arguments: [attachable == true ? "attach" : "resume", reference], path: workspace(handoff))
+            if attachable == true {
+                let bundled = Bundle.main.bundleURL.appending(path: "Contents/Helpers/turnspan").path
+                let standalone = FileManager.default.homeDirectoryForCurrentUser.appending(path: ".local/bin/turnspan").path
+                guard let helper = [bundled, CommandLine.arguments.first ?? "", standalone].first(where: {
+                    URL(fileURLWithPath: $0).lastPathComponent == "turnspan" && $0.hasPrefix("/")
+                        && FileManager.default.isExecutableFile(atPath: $0)
+                }) else { throw DeckError("Install the Turnspan CLI to open this shared session in Terminal.") }
+                try await terminal(account, arguments: ["muse", "--attach", reference, "--account", account.id],
+                                   path: workspace(handoff), executable: helper)
+            } else {
+                try await terminal(account, arguments: ["resume", reference], path: workspace(handoff))
+            }
         case (.codex, false):
             if account.configDirectory.isEmpty, UUID(uuidString: reference) != nil,
                let url = URL(string: "codex://threads/\(reference)"),
@@ -183,8 +194,9 @@ public enum Launch {
     }
 
     @MainActor
-    private static func terminal(_ account: Account, arguments: [String], path: String) async throws {
-        let command = try ([Commands.binary(account)] + arguments).map(quote).joined(separator: " ")
+    private static func terminal(_ account: Account, arguments: [String], path: String, executable: String? = nil) async throws {
+        let binary = try executable ?? Commands.binary(account)
+        let command = ([binary] + arguments).map(quote).joined(separator: " ")
         let dir = FileManager.default.temporaryDirectory.appending(path: "Turnspan-\(UUID())")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false,
                                                 attributes: [.posixPermissions: 0o700])

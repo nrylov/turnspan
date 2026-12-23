@@ -16,6 +16,7 @@ struct ShiftCoreTests {
         try checks.testAddedProjectsStaySeparateFromHistory()
         try await checks.testProjectSessionSearch()
         try checks.testLinkPreviewsAndMuseMessageReceipts()
+        try checks.testMuseCLIMessageHistory()
         checks.testRecentSessionIdentityAndGrouping()
         try checks.testFlexibleAccountProfiles()
         try checks.testDesktopSessionMetadataAndWorkspaceHandoff()
@@ -37,7 +38,7 @@ struct ShiftCoreTests {
         try checks.testGitClaudeAttribution()
         try checks.testTaskRotationPreservesDependencies()
         checks.testSubscriptionLabels()
-        print("32 Turnspan checks passed.")
+        print("33 Turnspan checks passed.")
         let environment = ProcessInfo.processInfo.environment
         if let echo = environment["TURNSPAN_MUSE_ECHO_WRAPPER"] ?? environment["SHIFTDECK_MUSE_ECHO_WRAPPER"] {
             try await checks.testLiveMuseEcho(binary: echo)
@@ -995,5 +996,26 @@ struct ShiftCoreTests {
             try MuseClient.confirmMessage(#"{"status":"unavailable","error_code":"sender_unverified"}"#)
             check(false)
         } catch { check(error.localizedDescription.contains("approval")) }
+    }
+
+    func testMuseCLIMessageHistory() throws {
+        let first = #"{"recorded_at":1700000000000,"payload_type":"runtime.user_intent.accepted","payload":{"intent_id":"one","surface":"main","semantic_kind":{"kind":"chat"},"refill_blocks":[{"kind":"text","text":"My first prompt"}]}}"#
+        let steer = #"{"recorded_at":1700000002000,"payload_type":"runtime.user_intent.accepted","payload":{"intent_id":"two","surface":"main","semantic_kind":{"kind":"chat"},"refill_blocks":[{"kind":"text","text":"A follow-up typed mid-turn"}]}}"#
+        let started = #"{"recorded_at":1700000001000,"id":"synthetic","payload":{"kind":"run","event":{"kind":"started","prompt":"Internal run input"}}}"#
+        let reply = #"{"recorded_at":1700000003000,"payload":{"kind":"run","event":{"kind":"assistant_message_committed","text":"An assistant update"}}}"#
+        let rows = try [first, started, steer, reply].map { try unwrap(Usage.json($0)) }
+        let activity = ActivityReader.parseMuse(rows)
+        equal(activity.messages.map(\.text), ["My first prompt", "A follow-up typed mid-turn", "An assistant update"])
+        equal(activity.messages.map(\.author), ["You", "You", "Muse"])
+        equal(ActivityReader.parseMuse([rows[1]]).messages.count, 1)
+        check(ActivityReader.parseMuse([rows[1]], knownIntents: true).messages.isEmpty)
+        let file = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString + ".jsonl")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let noise = String(repeating: " ", count: 3 * 1024 * 1024)
+        try Data([first, noise, started, steer, reply].joined(separator: "\n").utf8).write(to: file)
+        let saved = try ActivityReader.savedMusePrompts(file)
+        equal(saved.map(\.text), ["My first prompt", "A follow-up typed mid-turn"])
+        let merged = ActivityReader.parseMuse(try ActivityReader.tail(file), earlierPrompts: saved)
+        equal(merged.messages.map(\.text), activity.messages.map(\.text))
     }
 }

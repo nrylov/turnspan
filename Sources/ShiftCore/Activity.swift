@@ -145,7 +145,7 @@ public struct ActivityReader: Sendable {
         }
     }
 
-    public func read() throws -> SessionActivity {
+    public func read(expandMuseHistory: Bool = true, knownMuseIntents: Bool = false) throws -> SessionActivity {
         var result = SessionActivity()
         result.status = initialStatus ?? result.status
         let source = file.map { path in
@@ -197,7 +197,8 @@ public struct ActivityReader: Sendable {
                 }
             }
         case .muse:
-            result = Self.parseMuse(rows)
+            let prompts = expandMuseHistory ? try Self.savedMusePrompts(file) : []
+            result = Self.parseMuse(rows, earlierPrompts: prompts, knownIntents: knownMuseIntents)
             if result.checklist == nil { result.checklist = try? Self.savedMuseChecklist(file) }
         case .grok:
             if file.lastPathComponent == "updates.jsonl" {
@@ -570,16 +571,72 @@ public struct ActivityReader: Sendable {
         return nil
     }
 
-    static func parseMuse(_ rows: [Usage.Object]) -> SessionActivity {
+    private static func museRecordDate(_ row: Usage.Object) -> Date? {
+        let stamp = row["recorded_at"] as? Double
+        return stamp.map { Date(timeIntervalSince1970: $0 > 1e14 ? $0 / 1e6 : $0 > 1e11 ? $0 / 1e3 : $0) }
+            ?? Sessions.isoDate(row["recorded_at"] as? String)
+    }
+
+    static func musePrompt(_ row: Usage.Object) -> SessionMessage? {
+        guard row["payload_type"] as? String == "runtime.user_intent.accepted",
+              let payload = row["payload"] as? Usage.Object, payload["surface"] as? String == "main",
+              (payload["semantic_kind"] as? Usage.Object)?["kind"] as? String == "chat",
+              let id = payload["intent_id"] as? String ?? row["id"] as? String,
+              let blocks = payload["refill_blocks"] as? [Usage.Object] else { return nil }
+        let text = blocks.compactMap { block -> String? in
+            block["kind"] as? String == "text" ? block["text"] as? String : nil
+        }.joined(separator: "\n")
+        if !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return SessionMessage(id: "muse-input:" + id, author: "You", text: bound(text), date: museRecordDate(row))
+        }
+        let hasAttachment = blocks.contains { ["image", "file", "document"].contains($0["kind"] as? String ?? "") }
+        return hasAttachment ? SessionMessage(id: "muse-input:" + id, author: "You", text: "Attachment", date: museRecordDate(row)) : nil
+    }
+
+    static func savedMusePrompts(_ file: URL) throws -> [SessionMessage] {
+        let handle = try FileHandle(forReadingFrom: file)
+        defer { try? handle.close() }
+        let end = try handle.seekToEnd()
+        let stride: UInt64 = 4 * 1024 * 1024
+        let lower = end > 128 * 1024 * 1024 ? end - 128 * 1024 * 1024 : 0
+        let marker = Data("\"runtime.user_intent.accepted\"".utf8)
+        var upper = end
+        var prompts: [SessionMessage] = []
+        var seen = Set<String>()
+        // The newest user input may be far behind a turn's tool events. Decode just candidate lines.
+        while upper > lower && prompts.count < 24 {
+            let start = upper > stride ? max(lower, upper - stride) : lower
+            let stop = min(end, upper + 512 * 1024)
+            try handle.seek(toOffset: start)
+            guard let bytes = try handle.read(upToCount: Int(stop - start)) else { break }
+            var searchEnd = bytes.endIndex
+            while prompts.count < 24,
+                  let match = bytes.range(of: marker, options: .backwards, in: bytes.startIndex..<searchEnd) {
+                let left = bytes[..<match.lowerBound].lastIndex(of: 10).map { $0 + 1 }
+                let right = bytes[match.upperBound...].firstIndex(of: 10) ?? bytes.endIndex
+                searchEnd = left ?? bytes.startIndex
+                guard left != nil || start == 0, right < bytes.endIndex || stop == end,
+                      let row = Usage.json(String(decoding: bytes[(left ?? 0)..<right], as: UTF8.self)),
+                      let prompt = musePrompt(row), seen.insert(prompt.id).inserted else { continue }
+                prompts.append(prompt)
+            }
+            upper = start
+        }
+        return prompts.reversed()
+    }
+
+    static func parseMuse(_ rows: [Usage.Object], earlierPrompts: [SessionMessage] = [], knownIntents: Bool = false) -> SessionActivity {
         var activity = SessionActivity()
         var work: [String: SessionWork] = [:]
         var callDetails: [String: Usage.Object] = [:]
         var tasksForCall: [String: String] = [:]
         var seenMessages: Set<String> = []
+        let modernPrompts = earlierPrompts + rows.compactMap(musePrompt)
+        let hasIntentRecords = knownIntents || !modernPrompts.isEmpty || rows.contains {
+            ($0["payload_type"] as? String)?.hasPrefix("runtime.user_intent.") == true
+        }
         for row in rows {
-            let stamp = row["recorded_at"] as? Double
-            let date = stamp.map { Date(timeIntervalSince1970: $0 > 1e14 ? $0 / 1e6 : $0 > 1e11 ? $0 / 1e3 : $0) }
-                ?? Sessions.isoDate(row["recorded_at"] as? String)
+            let date = museRecordDate(row)
             let payload = row["payload"] as? Usage.Object ?? [:]
             guard let event = (payload["event"] ?? payload["record"]) as? Usage.Object,
                   let kind = event["kind"] as? String else { continue }
@@ -592,7 +649,7 @@ public struct ActivityReader: Sendable {
                         : event["text"] as? String
                     if kind == "started" { activity.status = "Turn started" }
                     if kind == "terminal" { activity.status = "Last turn ended" }
-                    if let text, !text.isEmpty, !isInternalText(text), seenMessages.insert(id).inserted {
+                    if !(hasIntentRecords && kind == "started"), let text, !text.isEmpty, !isInternalText(text), seenMessages.insert(id).inserted {
                         activity.messages.append(SessionMessage(id: id, author: kind == "started" ? "You" : "Muse", text: bound(text), date: date))
                     }
                     activity.updated = date ?? activity.updated
@@ -657,7 +714,13 @@ public struct ActivityReader: Sendable {
             default: break
             }
         }
-        activity.messages = Array(activity.messages.suffix(100))
+        let combined = activity.messages.suffix(100) + modernPrompts
+        var messageIDs = Set<String>()
+        activity.messages = combined.enumerated().sorted {
+            let lhs = $0.element.date ?? .distantPast
+            let rhs = $1.element.date ?? .distantPast
+            return lhs == rhs ? $0.offset < $1.offset : lhs < rhs
+        }.map(\.element).filter { messageIDs.insert($0.id).inserted }
         activity.work = Array(work.values.sorted { ($0.started ?? .distantPast) > ($1.started ?? .distantPast) }.prefix(120))
         return activity
     }

@@ -1,3 +1,4 @@
+import AppKit
 import ShiftCore
 import SwiftUI
 
@@ -304,20 +305,27 @@ struct MuseSessionView: View {
                     }
                 }
             } else {
-                if conversation.canMessageTerminal {
+                if conversation.terminalOnly {
                     HStack(alignment: .bottom, spacing: 10) {
                         TextEditor(text: $conversation.draft)
                             .font(.body).frame(height: 55).padding(4)
                             .background(ink, in: RoundedRectangle(cornerRadius: 8))
                             .accessibilityLabel("Message the running Muse terminal")
-                        Button(conversation.working ? "Sending…" : "Send message") {
-                            if conversation.terminalMessageUnconfirmed { confirmTerminalRetry = true }
-                            else { Task { await conversation.sendTerminalMessage() } }
+                        Button("Copy for terminal") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(conversation.draft, forType: .string)
                         }
-                        .buttonStyle(DeckPrimaryButton())
-                        .keyboardShortcut(.return, modifiers: .command)
-                        .disabled(conversation.working || conversation.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                                  || conversation.draft.utf8.count > 8_192 || conversation.draft.contains("\0"))
+                        .disabled(conversation.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        if conversation.canMessageTerminal {
+                            Button(conversation.working ? "Sending…" : "Send message") {
+                                if conversation.terminalMessageUnconfirmed { confirmTerminalRetry = true }
+                                else { Task { await conversation.sendTerminalMessage() } }
+                            }
+                            .buttonStyle(DeckPrimaryButton())
+                            .keyboardShortcut(.return, modifiers: .command)
+                            .disabled(conversation.working || conversation.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                                      || conversation.draft.utf8.count > 8_192 || conversation.draft.contains("\0"))
+                        }
                     }
                     if let status = conversation.terminalMessageStatus {
                         Text(status).font(.caption).foregroundStyle(mint)
@@ -326,8 +334,8 @@ struct MuseSessionView: View {
                 HStack {
                     Text(conversation.terminalOnly
                         ? conversation.canMessageTerminal
-                            ? "Muse may ask you to approve this message in its original terminal."
-                            : "Following this terminal session. Its terminal handles input."
+                            ? "Full controls stay in the original terminal. Muse may ask for approval before delivering a message."
+                            : "Following the running transcript. Paste drafts into the original terminal to send them."
                         : conversation.attachability == true
                             ? "Join the running Muse session from Turnspan."
                             : "Resume a saved conversation to send messages.")
