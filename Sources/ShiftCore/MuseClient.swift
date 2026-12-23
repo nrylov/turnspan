@@ -28,12 +28,13 @@ public final class MuseClient {
         }
     }
 
-    public func initialize() async throws {
-        _ = try await rpc.request("initialize", [
+    public func initialize() async throws -> Bool {
+        let response = try await rpc.request("initialize", [
             "clientInfo": ["name": "turnspan", "version": "0.17.0"],
-            "capabilities": ["userInputDialogs": true]
+            "capabilities": ["userInputDialogs": true, "experimentalApi": true]
         ])
         try rpc.notify("initialized")
+        return response["experimentalApi"] as? Bool == true
     }
 
     public func request(_ method: String, _ params: Object, timeout: Double = 20) async throws -> Object {

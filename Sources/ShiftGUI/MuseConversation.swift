@@ -158,7 +158,11 @@ final class MuseConversation: ObservableObject, Identifiable {
     @Published private(set) var client: MuseClient?
     @Published private(set) var connected = false
     @Published private(set) var connecting = false
-    @Published private(set) var terminalOnly = false
+    @Published private(set) var attachability: Bool?
+    @Published private(set) var canDrive = false
+    @Published private(set) var supportsDriveRequest = false
+    var terminalOnly: Bool { attachability == false }
+    @Published private(set) var watchProblem: String?
     @Published private(set) var status = "Saved session"
     @Published private(set) var currentModel: String?
     @Published private(set) var turnID: String?
@@ -192,6 +196,7 @@ final class MuseConversation: ObservableObject, Identifiable {
     private var historySource: ActivityReader?
     private var sidebarTask: Task<Void, Never>?
     private var settledQueuedTurns: Set<String> = []
+    private var driveRevision = 0
 
     init(session: Handoff, draft: String = "", host: HostAccess = HostAccess()) {
         self.host = host
@@ -207,11 +212,9 @@ final class MuseConversation: ObservableObject, Identifiable {
         let account = session.account
         let id = sessionID
         let saved = session
-        if let isLegacy = try? await host.call(.museTerminalOnly(account, id: id), as: Bool.self),
-           !connected && !connecting {
-            terminalOnly = isLegacy
-        }
-        guard !connected && !connecting else { return }
+        let reported = try? await registry(account, id: id)
+        guard !Task.isCancelled, !connected, !connecting else { return }
+        attachability = reported
         do {
             if host.remote != nil {
                 let snapshot: HostActivity = try await host.call(.activity(saved))
@@ -220,6 +223,7 @@ final class MuseConversation: ObservableObject, Identifiable {
                 historyWork = snapshot.activity.work
                 if let plan = snapshot.activity.checklist { checklist = plan }
                 status = terminalOnly ? "Running in Muse Terminal" : snapshot.activity.status
+                watchProblem = nil
                 return
             }
             if historySource == nil {
@@ -232,23 +236,40 @@ final class MuseConversation: ObservableObject, Identifiable {
             historyWork = activity.work
             if let plan = activity.checklist { checklist = plan }
             status = terminalOnly ? "Running in Muse Terminal" : activity.status
+            watchProblem = nil
         } catch {
-            // A new or recently attached session may not yet be in the saved index.
+            guard !Task.isCancelled, !connected, !connecting else { return }
+            historySource = nil
+            watchProblem = error.localizedDescription
         }
     }
 
-    func connect(isNew: Bool = false) async throws {
+    private func registry(_ account: Account, id: String) async throws -> Bool? {
+        do { return try await host.call(.museAttachability(account, id: id), as: Bool?.self) }
+        catch {
+            // Older Studio helpers report terminal-only sessions but cannot confirm attachability.
+            let terminalOnly: Bool = try await host.call(.museTerminalOnly(account, id: id))
+            return terminalOnly ? false : nil
+        }
+    }
+
+    func connect(isNew: Bool = false, liveOnly: Bool = false) async throws {
         guard !connected, !connecting else { return }
         connecting = true
+        canDrive = false
+        supportsDriveRequest = false
         error = nil
         defer { connecting = false }
         let account = session.account
         let id = sessionID
         if !isNew {
-            terminalOnly = (try? await host.call(.museTerminalOnly(account, id: id), as: Bool.self)) == true
+            attachability = try await registry(account, id: id)
         }
         if terminalOnly {
-            throw DeckError("This Muse session is running in terminal-only mode. Exit it in Muse, then choose Resume here.")
+            throw DeckError("This Muse session is running in terminal-only mode. It can be followed here while it runs.")
+        }
+        if liveOnly, attachability != true {
+            throw DeckError("Muse no longer reports a live attachment for this session.")
         }
         let connection = try MuseClient(account: account, sessionID: id, remote: host.remote)
         client = connection
@@ -256,12 +277,13 @@ final class MuseConversation: ObservableObject, Identifiable {
         connection.onDisconnect = { [weak self, weak connection] in
             guard let self, self.client === connection else { return }
             self.connected = false
+            self.canDrive = false
             self.status = "Disconnected"
             self.sidebarTask?.cancel()
             self.sidebarTask = nil
         }
         do {
-            try await connection.initialize()
+            supportsDriveRequest = try await connection.initialize()
             var params: MuseClient.Object = command()
             if isNew {
                 params["workspaceRoot"] = session.directory
@@ -272,7 +294,12 @@ final class MuseConversation: ObservableObject, Identifiable {
             } else {
                 params["history"] = "snapshot"
             }
-            let answer = try await connection.request(isNew ? "session/start" : "session/resume", params, timeout: 35)
+            // Live attachment reads and subscribes at the returned cursor. Neither call loads a saved session.
+            let answer = if liveOnly {
+                try await connection.request("session/read", ["sessionId": id, "excludeItems": false], timeout: 35)
+            } else {
+                try await connection.request(isNew ? "session/start" : "session/resume", params, timeout: 35)
+            }
             guard let row = answer["session"] as? MuseClient.Object, let cursor = answer["viewCursor"] as? String,
                   (row["sessionId"] as? String)?.lowercased() == id else {
                 throw DeckError("Muse did not confirm the selected session.")
@@ -296,8 +323,10 @@ final class MuseConversation: ObservableObject, Identifiable {
             currentModel = row["modelId"] as? String
             turnID = row["activeTurnId"] as? String
             status = (row["status"] as? String)?.capitalized ?? "Connected"
+            if !liveOnly { canDrive = true }
             _ = try await connection.request("view/subscribe", ["sessionId": id, "after": cursor])
             connected = true
+            watchProblem = nil
             await refreshApprovals()
             startSidebarRefresh()
         } catch {
@@ -307,9 +336,26 @@ final class MuseConversation: ObservableObject, Identifiable {
         }
     }
 
+    func requestControls() async {
+        guard connected, supportsDriveRequest, !canDrive, !updatingSession, let client else { return }
+        updatingSession = true
+        error = nil
+        defer { updatingSession = false }
+        let revision = driveRevision
+        do {
+            let result = try await client.request("session/requestDrive", ["sessionId": sessionID])
+            guard self.client === client, connected else { return }
+            if revision == driveRevision { canDrive = result["status"] as? String == "granted" }
+            if !canDrive { error = "Muse kept controls in the original client. You can keep following and try again later." }
+            if canDrive { await refreshApprovals() }
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+
     func send(steer: Bool = false) async {
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let client, connected, !working, !text.isEmpty || !images.isEmpty, !steer || turnID != nil else { return }
+        guard let client, connected, canDrive, !working, !text.isEmpty || !images.isEmpty, !steer || turnID != nil else { return }
         guard text.utf8.count <= 95_000, !text.contains("\u{0}") else {
             error = "Keep Muse messages under 95 KB."
             return
@@ -391,7 +437,7 @@ final class MuseConversation: ObservableObject, Identifiable {
     }
 
     private func runAction(_ method: String, data: MuseClient.Object = [:]) async -> MuseClient.Object? {
-        guard connected, let client, !updatingSession else { return nil }
+        guard connected, canDrive, let client, !updatingSession else { return nil }
         updatingSession = true
         error = nil
         defer { updatingSession = false }
@@ -413,7 +459,7 @@ final class MuseConversation: ObservableObject, Identifiable {
     }
 
     func interrupt() async {
-        guard let client, connected, let turnID else { return }
+        guard let client, connected, canDrive, let turnID else { return }
         var params = command()
         params["turnId"] = turnID
         do { _ = try await client.request("turn/interrupt", params) }
@@ -421,7 +467,7 @@ final class MuseConversation: ObservableObject, Identifiable {
     }
 
     func changeModel(_ model: String) async {
-        guard let client, connected, turnID == nil else { return }
+        guard let client, connected, canDrive, turnID == nil else { return }
         var params = command()
         params["model"] = ["modelId": model]
         do {
@@ -431,7 +477,7 @@ final class MuseConversation: ObservableObject, Identifiable {
     }
 
     func decide(_ approval: MuseApproval, choice: MuseApproval.Choice) async {
-        guard connected, let client, approvals.contains(where: { $0.id == approval.id }) else { return }
+        guard connected, canDrive, let client, approvals.contains(where: { $0.id == approval.id }) else { return }
         var params = command()
         params["approvalId"] = approval.id
         params["requirementId"] = approval.requirement
@@ -443,7 +489,7 @@ final class MuseConversation: ObservableObject, Identifiable {
     }
 
     func answer(_ question: MuseQuestionRequest, values: [MuseClient.Object]) async {
-        guard connected, let client, questions.contains(where: { $0.id == question.id }) else { return }
+        guard connected, canDrive, let client, questions.contains(where: { $0.id == question.id }) else { return }
         var params = command()
         params["userInputId"] = question.id
         params["answers"] = values
@@ -493,6 +539,11 @@ final class MuseConversation: ObservableObject, Identifiable {
             if params["nameOrigin"] as? String == "custom", let name = params["name"] as? String { session.title = name }
         case "session/statusChanged":
             if let state = params["status"] as? String { status = state.capitalized }
+        case "session/driveChanged":
+            if let holdsControls = params["youDrive"] as? Bool {
+                driveRevision += 1
+                canDrive = holdsControls
+            }
         case "turn/started", "turn/unqueued":
             if let id = params["turnId"] as? String {
                 if settledQueuedTurns.count > 256 { settledQueuedTurns.removeAll(keepingCapacity: true) }

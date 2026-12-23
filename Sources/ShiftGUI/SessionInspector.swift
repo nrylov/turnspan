@@ -11,6 +11,21 @@ struct SessionBackButton: View {
     }
 }
 
+struct SessionLinkBadge: View {
+    let title: String
+    let icon: String
+    var tint = muted
+
+    var body: some View {
+        Label(title, systemImage: icon)
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 7).padding(.vertical, 4)
+            .background(tint.opacity(0.12), in: Capsule())
+            .fixedSize()
+    }
+}
+
 struct SessionInspector: View {
     @ObservedObject var controls: SessionControls
     let demo: Bool
@@ -20,6 +35,7 @@ struct SessionInspector: View {
     @State private var showActivity = false
     @State private var reader: ActivityReader?
     @State private var remoteCanReply = false
+    @State private var remoteQueuesReply: Bool?
     @State private var activity = SessionActivity()
     @State private var connecting = true
     @State private var relaunch = 0
@@ -27,6 +43,11 @@ struct SessionInspector: View {
     @State private var followLatest = true
     @State private var message: String?
     @State private var problem: String?
+    @State private var watchProblem: String?
+    @State private var confirmResume = false
+    @State private var confirmRetry = false
+    @State private var deliveryUnconfirmed = false
+    @State private var checkedAt: Date?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -47,6 +68,16 @@ struct SessionInspector: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(rail)
+        .confirmationDialog("Resume this saved session?", isPresented: $confirmResume, titleVisibility: .visible) {
+            Button("Resume saved session") { connectControls(liveOnly: false) }
+        } message: {
+            Text("Resume only after the original session has stopped. To keep following a running session, close this dialog.")
+        }
+        .confirmationDialog("Send another follow-up?", isPresented: $confirmRetry, titleVisibility: .visible) {
+            Button("Send again") { send(retrying: true) }
+        } message: {
+            Text("The previous delivery was unconfirmed. Check the native session before sending again.")
+        }
         .task(id: relaunch) {
             if demo { connecting = false; return }
             await connect()
@@ -59,8 +90,17 @@ struct SessionInspector: View {
             ProviderGlyph(provider: session.account.provider, size: 31)
             VStack(alignment: .leading, spacing: 5) {
                 Text(session.title).font(.system(size: 15, weight: .semibold)).lineLimit(1).help(session.title)
-                Text([session.account.name, session.directory].filter { !$0.isEmpty }.joined(separator: " · "))
-                    .lineLimit(1).truncationMode(.middle).foregroundStyle(muted).font(.caption)
+                HStack(spacing: 6) {
+                    if controls.connected {
+                        SessionLinkBadge(title: controls.working ? "Running" : "Live", icon: "bolt.fill", tint: mint)
+                    } else if watchProblem != nil {
+                        SessionLinkBadge(title: "Reconnecting", icon: "arrow.clockwise", tint: .orange)
+                    } else if !demo && !connecting {
+                        SessionLinkBadge(title: "Following", icon: "eye")
+                    }
+                    Text([session.account.name, session.directory].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .lineLimit(1).truncationMode(.middle).foregroundStyle(muted).font(.caption)
+                }
             }
             Spacer()
             Button {
@@ -133,6 +173,10 @@ struct SessionInspector: View {
                         Text(updated, format: .dateTime.month(.abbreviated).day().hour().minute())
                             .font(.caption).foregroundStyle(muted)
                     }
+                    if !controls.connected, let checkedAt {
+                        Text("Last checked " + checkedAt.formatted(date: .omitted, time: .standard))
+                            .font(.caption2).foregroundStyle(muted)
+                    }
                 }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
                     .background(panel, in: RoundedRectangle(cornerRadius: 8))
                 Toggle("Follow latest message", isOn: $followLatest).toggleStyle(.switch).controlSize(.small)
@@ -164,6 +208,13 @@ struct SessionInspector: View {
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let issue = controls.error ?? problem { Text(issue).foregroundStyle(.orange).font(.caption).textSelection(.enabled) }
+            if !controls.connected, let watchProblem {
+                HStack {
+                    Text(watchProblem).font(.caption).foregroundStyle(.orange).textSelection(.enabled)
+                    Spacer()
+                    Button("Retry now") { relaunch += 1 }
+                }
+            }
             if let message { Text(message).foregroundStyle(mint).font(.caption) }
             if controls.connected {
                 if !controls.permissions.isEmpty {
@@ -193,14 +244,14 @@ struct SessionInspector: View {
                     steer: controls.turnID != nil ? { Task { await controls.send(steer: true) } } : nil,
                     send: { Task { await controls.send() } })
             } else if !connecting || controls.available {
-                if (reader?.reply != nil || remoteCanReply) {
+                if reader?.reply != nil || remoteCanReply || !draftEmpty {
                     VStack(alignment: .leading, spacing: 7) {
                         HStack(alignment: .bottom, spacing: 10) {
                             draftEditor()
                             Button(sending ? "Sending…" : queuesFollowUps ? "Queue follow-up" : "Send follow-up") { send() }
                                 .buttonStyle(DeckPrimaryButton())
                                 .keyboardShortcut(.return, modifiers: .command)
-                                .disabled(sending || draftEmpty)
+                                .disabled(sending || draftEmpty || watchProblem != nil || (reader?.reply == nil && !remoteCanReply))
                         }
                         Label("Sends to the existing session", systemImage: "arrow.turn.down.right")
                             .font(.caption2).foregroundStyle(muted)
@@ -208,21 +259,19 @@ struct SessionInspector: View {
                 }
                 if controls.available && !demo {
                     HStack {
-                        Text(session.account.provider == .codex
-                             ? "Connect to send, steer, stop, and review approvals. If another app owns the thread, release it there first."
-                             : "Exit any running copy in \(session.account.provider.name) before resuming it here.")
+                        Text(controls.canConnectLive
+                             ? "Connect live to a thread loaded in the shared Codex daemon."
+                             : "Follow updates here. Open the provider for controls on a running session.")
                             .font(.caption).foregroundStyle(muted)
                         Spacer()
-                        Button(controls.connecting ? "Connecting…" : "Control here") {
-                            controls.history = session.account.provider == .codex ? activity.messages : []
-                            controls.historyWork = session.account.provider == .codex ? activity.work : []
-                            Task {
-                                do { try await controls.connect() }
-                                catch { controls.error = error.localizedDescription }
-                            }
-                        }.disabled(controls.connecting).buttonStyle(DeckPrimaryButton())
+                        Button("Resume saved…") { confirmResume = true }
+                            .disabled(controls.connecting || sending)
+                        if controls.canConnectLive {
+                            Button(controls.connecting ? "Connecting…" : "Connect live") { connectControls(liveOnly: true) }
+                                .disabled(controls.connecting || sending).buttonStyle(DeckPrimaryButton())
+                        }
                     }
-                } else if (reader?.reply == nil && !remoteCanReply) {
+                } else if reader?.reply == nil && !remoteCanReply && watchProblem == nil {
                     Text(session.account.provider == .claude && session.desktop
                          ? "This session can receive follow-ups here when Claude Remote Control is available."
                          : "Use \(openLabel) to send messages and review approvals for this session.")
@@ -234,7 +283,17 @@ struct SessionInspector: View {
     }
 
     private var queuesFollowUps: Bool {
-        session.account.provider == .codex || session.claudeBackgroundJob != nil
+        reader?.reply?.queuesFollowUp ?? remoteQueuesReply
+            ?? (session.account.provider == .codex || session.claudeBackgroundJob != nil)
+    }
+
+    private func connectControls(liveOnly: Bool) {
+        controls.history = session.account.provider == .codex ? activity.messages : []
+        controls.historyWork = session.account.provider == .codex ? activity.work : []
+        Task {
+            do { try await controls.connect(liveOnly: liveOnly) }
+            catch { controls.error = error.localizedDescription }
+        }
     }
 
     private var draftEmpty: Bool { controls.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
@@ -255,54 +314,52 @@ struct SessionInspector: View {
     }
 
     private func connect() async {
-        connecting = true
-        problem = nil
-        do {
-            let session = self.session
-            if controls.host.remote != nil {
-                repeat {
+        connecting = checkedAt == nil
+        let session = self.session
+        var source: ActivityReader?
+        var resolvedAt = Date.distantPast
+        var failures = 0
+        while !Task.isCancelled {
+            do {
+                if controls.host.remote != nil {
                     let remote: HostActivity = try await controls.host.call(.activity(session))
                     guard !Task.isCancelled else { return }
                     applySnapshot(remote.activity)
                     remoteCanReply = remote.canReply
-                    connecting = false
-                    try await Task.sleep(for: .seconds(7))
-                } while !Task.isCancelled
-                return
-            }
-            var source = try await Task.detached { try ActivityReader.connect(session) }.value
-            guard !Task.isCancelled else { return }
-            reader = source
-            let interval: Double = session.account.provider == .muse ? 15 : 4
-            repeat {
-                do {
-                    let currentSource = source
-                    let snapshot = try await Task.detached { try currentSource.read() }.value
+                    remoteQueuesReply = remote.queuesReply
+                } else {
+                    if source == nil || (session.account.provider == .claude && Date.now.timeIntervalSince(resolvedAt) >= 6) {
+                        source = try await Task.detached { try ActivityReader.connect(session) }.value
+                        resolvedAt = .now
+                    }
+                    guard let source else { return }
+                    let snapshot = try await Task.detached { try source.read() }.value
                     guard !Task.isCancelled else { return }
-                    applySnapshot(snapshot)
-                    connecting = false
-                } catch {
-                    connecting = false
-                    problem = error.localizedDescription
-                    return
-                }
-                try await Task.sleep(for: .seconds(interval))
-                if session.account.provider == .claude {
-                    source = try await Task.detached { try ActivityReader.connect(session) }.value
                     reader = source
+                    applySnapshot(snapshot)
                 }
-            } while !Task.isCancelled
-        } catch is CancellationError {
-            return
-        } catch {
-            guard !Task.isCancelled else { return }
+                checkedAt = .now
+                watchProblem = nil
+                failures = 0
+            } catch {
+                guard !Task.isCancelled else { return }
+                watchProblem = error.localizedDescription
+                source = nil
+                failures = min(failures + 1, 4)
+            }
             connecting = false
-            problem = error.localizedDescription
+            let interval = failures == 0 ? (controls.host.remote == nil ? 2 : 5) : (2 << failures)
+            do { try await Task.sleep(for: .seconds(interval)) }
+            catch { return }
         }
     }
 
-    private func send() {
-        guard !sending else { return }
+    private func send(retrying: Bool = false) {
+        guard !sending, !draftEmpty, watchProblem == nil, reader?.reply != nil || remoteCanReply else { return }
+        if deliveryUnconfirmed && !retrying {
+            confirmRetry = true
+            return
+        }
         let text = controls.draft
         sending = true
         problem = nil
@@ -312,9 +369,11 @@ struct SessionInspector: View {
             do {
                 try await controls.host.perform(.reply(session, text: text))
                 if controls.draft == text { controls.draft = "" }
+                deliveryUnconfirmed = false
                 message = queuesFollowUps ? "Follow-up queued." : "Follow-up sent."
             } catch {
                 problem = error.localizedDescription
+                deliveryUnconfirmed = true
             }
         }
     }

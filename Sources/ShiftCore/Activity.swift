@@ -80,6 +80,13 @@ public enum SessionReply: Sendable {
     case codex(String)
     case claude(String)
     case claudeBackground
+
+    public var queuesFollowUp: Bool {
+        switch self {
+        case .codex, .claudeBackground: true
+        case .claude: false
+        }
+    }
 }
 
 public struct ActivityReader: Sendable {

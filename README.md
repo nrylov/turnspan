@@ -2,11 +2,13 @@
 
 <img src="Assets/AppIcon.png" alt="Turnspan app icon" width="80" height="80">
 
-A native macOS dashboard and terminal app for rotating coding-agent subscriptions. Keep working in one agent until it reaches your cutoff, then start a fresh session with a handoff from the old one.
+Turnspan is a macOS workspace for your native coding agents. Follow Codex, Claude Code, Muse, Antigravity, and Grok sessions from one place and send follow-ups where the provider supports it. The session keeps using its own agent and subscription. Track quota and reset windows, then hand off work to another account when you reach your cutoff.
 
 ## Run on macOS
 
-Requires macOS 14 or later, a Swift toolchain, and the provider apps or CLIs you want to use. Download the Apple Silicon disk image from [Releases](https://github.com/nrylov/turnspan/releases), open it, and drag Turnspan onto **Applications**. For a per-user install, open `~/Applications` in Finder (create the folder in your home directory if needed) and drag Turnspan there. The ZIP download also includes a standalone CLI.
+The packaged app requires macOS 14 or later on Apple Silicon and the provider apps or CLIs you want to use. Download the disk image from [Releases](https://github.com/nrylov/turnspan/releases), open it, and drag Turnspan onto **Applications**. For a per-user install, drag it to `~/Applications` in Finder. The app bundle in the ZIP includes the CLI at `Contents/Helpers/turnspan`.
+
+To build from source with a Swift toolchain, run the following commands from the repository.
 
 ```sh
 ./scripts/package.sh
@@ -118,12 +120,12 @@ Imported session metadata stays in the same local store as your bookmarks. Disco
 
 ## Work in the session view
 
-Choose **Workspace → Open in Turnspan** to open a conversation in the main window. **Back** returns to your previous view with the same search and filters. The expandable **Plan** panel follows the agent’s checklist and active work above the message composer. The **Activity** button shows additional tool and subagent records. Codex, Muse, Antigravity CLI, and Grok stream live updates when connected. Local Claude and desktop session views refresh from available provider records. Use the search menu in the conversation to find messages and tool activity in the loaded history or copy the loaded conversation. Active in-app connections and drafts survive navigation while Turnspan is running.
+Choose **Workspace → Open in Turnspan** to open a conversation in the main window. Turnspan follows the available transcript as the native session continues. **Connect live** joins eligible provider sessions. **Resume saved** is a separate action for sessions that have stopped. **Back** returns to your previous view with the same search and filters. The expandable **Plan** panel follows the agent’s checklist and active work, and **Activity** shows additional tool and subagent records. Use the search menu in the conversation to find or copy the loaded conversation. Active in-app connections and drafts survive navigation while Turnspan is running.
 
-- **Codex.** Choose **Turnspan** under **Open in** for a new session, or **Control here** on an existing thread. Send, steer, interrupt, and decide supported command and file approvals from the conversation. Turnspan connects to the local Codex daemon when available. A thread owned by a separate app-server process may require releasing it in that client first. **Queue follow-up** remains available where Codex accepts it.
-- **Antigravity CLI.** Choose **Turnspan** to start an ACP session, or **Control here** to resume a saved CLI conversation after exiting it in the original terminal. Stream replies, stop the turn, and decide tool permissions. Desktop conversations link back to Antigravity.
-- **Claude.** Turnspan reads the transcript and queues follow-ups to running Claude Code jobs it launched. Open the job in Terminal if it needs an approval. For an existing Claude Desktop conversation, Turnspan can send to the same session when Remote Control exposes its session ID and the selected CLI profile matches. Desktop sessions without Remote Control can be read from their local transcript.
-- **Grok.** Open or resume a CLI conversation using **Turnspan** or **Control here**. Use the in-app composer, tool approvals and stop control. Image attachments are available when the server advertises them.
+- **Codex.** **Connect live** joins a thread already loaded in the shared Codex daemon for the default profile. Send, steer, stop, and decide supported command and file approvals from the conversation. Other threads can be followed and accept **Queue follow-up** where Codex supports it. Choose **Turnspan** under **Open in** to start a new session.
+- **Antigravity CLI.** Choose **Turnspan** to start an ACP session, or **Resume saved** to reopen a stopped CLI conversation. Stream replies, stop a turn, and decide tool permissions. Desktop conversations can be followed where local records are available and link back to Antigravity for controls.
+- **Claude.** Turnspan follows the transcript and can queue follow-ups to running Claude Code background jobs matched by conversation ID in the selected account. Open Claude Code for approvals. Existing Claude Desktop conversations can receive follow-ups when Remote Control exposes their session ID and the selected CLI profile matches. Other desktop sessions are available through their local transcripts.
+- **Grok.** Start a CLI conversation in **Turnspan** or use **Resume saved** for a stopped one. Use the in-app composer, tool approvals and stop control. Image attachments are available when the server advertises them.
 
 Use `turnspan inspect ID` in an SSH shell to see activity, or add `--messages` for recent transcript text.
 
@@ -136,7 +138,7 @@ Use `turnspan inspect ID` in an SSH shell to see activity, or add `--messages` f
 
 Choose Muse under **New session** and leave **Open in** on **Preferred**, or choose **Turnspan**. Review the draft and send it from the in-app chat. It streams replies, formats Markdown, displays tool activity and subagents, and offers one-time approval, input, image attachments, queue, steer, and stop controls. Open the session menu to rename the session, configure a goal, or compact context. Expand the queue to reclaim a pending message or remove it. The Activity sidebar shows context usage, subagents, and background task controls. Replies can include headings, lists, tables, links, and code blocks with a copy button. The original Muse sandbox and approval policy still apply.
 
-For a previous Muse session, choose **Workspace → Open in Turnspan**. You can read the transcript immediately and use **Resume here** to connect to the same session. If Muse was started in a terminal-only mode, exit that terminal session first so the saved session becomes available to resume. An attachable native session can remain open in another client. Going back to the session list keeps its connection open while Turnspan is running.
+For an existing Muse session, choose **Workspace → Open in Turnspan**. **Connect live** joins an attachable native session by reading its current state and subscribing to updates. The original client can stay open. Use **Request controls** to ask Muse to grant sending and steering to Turnspan. If Muse keeps control in the original client, the live view stays connected. Turnspan follows terminal-only sessions from their transcripts, while the original terminal handles messages and approvals. Use **Resume saved** for a session that has stopped. Going back to the session list keeps an active Turnspan connection open.
 
 - [Muse Code session protocol](https://dev.meta.ai/docs/muse-code)
 - [Muse session hosting and attachment](https://dev.meta.ai/docs/muse-code/changelog)

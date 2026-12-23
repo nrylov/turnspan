@@ -16,6 +16,7 @@ struct MuseSessionView: View {
     @State private var showQueue = false
     @State private var name = ""
     @State private var objective = ""
+    @State private var confirmResume = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -44,6 +45,11 @@ struct MuseSessionView: View {
         .confirmationDialog("Clear the current goal?", isPresented: $clearingGoal, titleVisibility: .visible) {
             Button("Clear goal", role: .destructive) { Task { await conversation.changeGoal("clear") } }
         }
+        .confirmationDialog("Resume this saved Muse session?", isPresented: $confirmResume, titleVisibility: .visible) {
+            Button("Resume saved session") { connect(liveOnly: false) }
+        } message: {
+            Text("Resume only after the original session has stopped.")
+        }
         .sheet(isPresented: $editingGoal) {
             SheetFrame(title: "Muse goal", subtitle: "Muse will work toward this objective in the current project.") {
                 TextEditor(text: $objective).frame(height: 120).accessibilityLabel("Goal objective")
@@ -62,7 +68,7 @@ struct MuseSessionView: View {
             guard !demo else { return }
             while !Task.isCancelled {
                 if !conversation.connected { await conversation.inspectSaved() }
-                try? await Task.sleep(for: .seconds(6))
+                try? await Task.sleep(for: .seconds(conversation.host.remote == nil ? 3 : 6))
             }
         }
     }
@@ -79,8 +85,17 @@ struct MuseSessionView: View {
             ProviderGlyph(provider: .muse, size: 31)
             VStack(alignment: .leading, spacing: 3) {
                 Text(conversation.session.title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-                Text(subtitle)
-                    .font(.caption).foregroundStyle(muted).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 6) {
+                    if conversation.connected {
+                        SessionLinkBadge(title: conversation.canDrive ? "Live controls" : "Live view",
+                                         icon: conversation.canDrive ? "bolt.fill" : "eye", tint: mint)
+                    } else if conversation.watchProblem != nil {
+                        SessionLinkBadge(title: "Reconnecting", icon: "arrow.clockwise", tint: .orange)
+                    } else if !demo && !conversation.connecting {
+                        SessionLinkBadge(title: "Following", icon: "eye")
+                    }
+                    Text(subtitle).font(.caption).foregroundStyle(muted).lineLimit(1).truncationMode(.middle)
+                }
             }
             Spacer()
             if !conversation.terminalOnly {
@@ -96,7 +111,7 @@ struct MuseSessionView: View {
             }
             Button("Handoff…", action: handoff)
             Button { showActivity.toggle() } label: { Label("Activity", systemImage: "sidebar.right") }
-            if conversation.connected {
+            if conversation.connected && conversation.canDrive {
                 Menu {
                     Button("Rename…") { name = conversation.session.title; editingName = true }
                     Button(conversation.goal == nil ? "Set goal…" : "Edit goal…") {
@@ -139,7 +154,7 @@ struct MuseSessionView: View {
                 Text("Session").font(.headline)
                 Text(conversation.connecting ? "Connecting…" : conversation.status)
                     .font(.subheadline.weight(.semibold)).foregroundStyle(mint)
-                if conversation.connected {
+                if conversation.connected && conversation.canDrive {
                     Menu(conversation.currentModel ?? "Change model") {
                         ForEach(providerModels.isEmpty ? AgentModel.presets(for: .muse) : providerModels) { model in
                             Button(model.name) { Task { await conversation.changeModel(model.id) } }
@@ -168,7 +183,7 @@ struct MuseSessionView: View {
                             if let objective = worker.objective {
                                 Text(objective).font(.caption).textSelection(.enabled)
                             }
-                            if worker.active {
+                            if worker.active && conversation.canDrive {
                                 Button("Interrupt subagent") { Task { await conversation.interruptWorker(worker.id) } }
                                     .disabled(conversation.updatingSession)
                             }
@@ -187,7 +202,7 @@ struct MuseSessionView: View {
                         HStack {
                             Text(task.title).font(.caption).lineLimit(2).help(task.title)
                             Spacer()
-                            if task.kind == "Task" {
+                            if task.kind == "Task" && conversation.canDrive {
                                 Button { Task { await conversation.stopTask(task.id) } } label: { Image(systemName: "stop.circle") }
                                     .buttonStyle(.borderless).help("Stop background task")
                                     .accessibilityLabel("Stop \(task.title)").disabled(conversation.updatingSession)
@@ -212,10 +227,10 @@ struct MuseSessionView: View {
                 .accessibilityLabel("Goal progress").accessibilityValue("\(goal.percent)%")
             if goal.status.lowercased() == "paused" {
                 Button("Resume") { Task { await conversation.changeGoal("resume") } }
-                    .disabled(conversation.updatingSession)
+                    .disabled(conversation.updatingSession || !conversation.canDrive)
             } else if ["active", "running", "in_progress", "inprogress"].contains(goal.status.lowercased()) {
                 Button("Pause") { Task { await conversation.changeGoal("pause") } }
-                    .disabled(conversation.updatingSession)
+                    .disabled(conversation.updatingSession || !conversation.canDrive)
             }
         }.padding(.horizontal, 15).padding(.top, 10)
     }
@@ -229,10 +244,10 @@ struct MuseSessionView: View {
                             Text(item.preview).lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
                             if item.draft != nil {
                                 Button("Edit") { Task { await conversation.reclaim(item, restoreDraft: true) } }
-                                    .disabled(conversation.updatingSession || !conversation.draft.isEmpty || !conversation.images.isEmpty)
+                                    .disabled(!conversation.canDrive || conversation.updatingSession || !conversation.draft.isEmpty || !conversation.images.isEmpty)
                             }
                             Button("Remove") { Task { await conversation.reclaim(item, restoreDraft: false) } }
-                                .disabled(conversation.updatingSession)
+                                .disabled(!conversation.canDrive || conversation.updatingSession)
                         }
                     }
                 }
@@ -244,7 +259,7 @@ struct MuseSessionView: View {
         VStack(alignment: .leading, spacing: 9) {
             if let problem = conversation.error { Text(problem).font(.caption).foregroundStyle(.orange).textSelection(.enabled) }
             if conversation.connected {
-                if !conversation.approvals.isEmpty || !conversation.questions.isEmpty {
+                if conversation.canDrive && (!conversation.approvals.isEmpty || !conversation.questions.isEmpty) {
                     ScrollView {
                         VStack(spacing: 8) {
                             ForEach(conversation.approvals) { approval in
@@ -260,29 +275,60 @@ struct MuseSessionView: View {
                         }
                     }.frame(maxHeight: 240)
                 }
-                SessionComposer(provider: "Muse", draft: $conversation.draft, images: $conversation.images,
-                    canAttachImages: true, running: conversation.turnID != nil, submitting: conversation.working,
-                    queueLabel: "Queue", stop: { Task { await conversation.interrupt() } },
-                    steer: { Task { await conversation.send(steer: true) } },
-                    send: { Task { await conversation.send() } }).disabled(conversation.updatingSession)
+                if conversation.canDrive || !conversation.draft.isEmpty || !conversation.images.isEmpty {
+                    SessionComposer(provider: "Muse", draft: $conversation.draft, images: $conversation.images,
+                        canAttachImages: true, running: conversation.turnID != nil, submitting: conversation.working,
+                        queueLabel: "Queue", stop: { Task { await conversation.interrupt() } },
+                        steer: { Task { await conversation.send(steer: true) } },
+                        send: { Task { await conversation.send() } })
+                        .disabled(conversation.updatingSession || !conversation.canDrive)
+                }
+                if !conversation.canDrive {
+                    HStack {
+                        Text(conversation.supportsDriveRequest
+                            ? "Watching live. Request controls to send messages from Turnspan."
+                            : "Watching live. Send messages in the original Muse client.")
+                            .font(.caption).foregroundStyle(muted)
+                        Spacer()
+                        if conversation.supportsDriveRequest {
+                            Button(conversation.updatingSession ? "Requesting…" : "Request controls") {
+                                Task { await conversation.requestControls() }
+                            }.buttonStyle(DeckPrimaryButton()).disabled(conversation.updatingSession)
+                        }
+                    }
+                }
             } else {
                 HStack {
                     Text(conversation.terminalOnly
-                        ? "Exit this session in Muse’s terminal, then resume it here."
-                        : "Connect to send messages and manage this Muse session.")
+                        ? "Following this terminal session. Send messages in the original Muse window."
+                        : conversation.attachability == true
+                            ? "Join the running Muse session from Turnspan."
+                            : "Resume a saved conversation to send messages.")
                         .font(.caption).foregroundStyle(muted)
                     Spacer()
-                    Button(conversation.connecting ? "Connecting…" : "Resume here") {
-                        Task {
-                            do { try await conversation.connect() }
-                            catch { conversation.error = error.localizedDescription }
+                    if !conversation.terminalOnly {
+                        if conversation.attachability == true {
+                            Button(conversation.connecting ? "Connecting…" : "Connect live") { connect(liveOnly: true) }
+                                .buttonStyle(DeckPrimaryButton()).disabled(demo || conversation.connecting)
+                        } else {
+                            Button(conversation.connecting ? "Connecting…" : "Resume saved…") { confirmResume = true }
+                                .disabled(demo || conversation.connecting || conversation.watchProblem != nil)
                         }
-                    }.buttonStyle(DeckPrimaryButton()).disabled(demo || conversation.connecting)
+                    }
+                }
+                if let problem = conversation.watchProblem {
+                    Text(problem).font(.caption).foregroundStyle(.orange).textSelection(.enabled)
                 }
             }
         }.padding(14)
     }
 
+    private func connect(liveOnly: Bool) {
+        Task {
+            do { try await conversation.connect(liveOnly: liveOnly) }
+            catch { conversation.error = error.localizedDescription }
+        }
+    }
 }
 
 private struct MuseApprovalCard: View {

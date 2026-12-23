@@ -113,6 +113,7 @@ public struct HostCommit: Codable, Sendable {
 public struct HostActivity: Codable, Sendable {
     public let activity: SessionActivity
     public let canReply: Bool
+    public let queuesReply: Bool?
 }
 
 public struct HostFolder: Codable, Sendable {
@@ -138,6 +139,7 @@ public enum HostOperation: Codable, Sendable {
     case activity(Handoff)
     case reply(Handoff, text: String)
     case museTerminalOnly(Account, id: String)
+    case museAttachability(Account, id: String)
     case project(String)
     case folder(String)
     case handoff(String)
@@ -242,10 +244,13 @@ public struct HostAccess: Sendable {
         case .models(let account): return try encoder.encode(AgentModel.available(for: account))
         case .activity(let session):
             let reader = try ActivityReader.connect(session)
-            return try encoder.encode(HostActivity(activity: reader.read(), canReply: reader.reply != nil))
+            return try encoder.encode(HostActivity(activity: reader.read(), canReply: reader.reply != nil,
+                                                   queuesReply: reader.reply?.queuesFollowUp))
         case .reply(let session, let text): try ActivityReader.connect(session).send(text)
         case .museTerminalOnly(let account, let id):
             return try encoder.encode(MuseClient.isTerminalOnly(account, sessionID: id))
+        case .museAttachability(let account, let id):
+            return try encoder.encode(MuseClient.attachability(account, sessionID: id))
         case .project(let path):
             guard let project = WorkspaceProject(path: path), isDirectory(project.path) else {
                 throw DeckError("Choose an existing project folder on the selected Mac.")

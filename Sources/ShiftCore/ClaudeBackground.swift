@@ -98,11 +98,19 @@ enum ClaudeBackground {
     }
 
     static func job(for session: Handoff, in jobs: [Job]? = nil) -> Job? {
-        guard let id = session.claudeBackgroundJob, validJobID(id) else { return nil }
-        return (jobs ?? self.jobs(for: session.account)).first {
-            $0.kind == "background" && $0.id == id
-                && (session.sessionID == pendingReference(id) || $0.conversationID == session.sessionID.lowercased())
+        guard session.account.provider == .claude else { return nil }
+        let jobID = session.claudeBackgroundJob
+        let conversation = UUID(uuidString: session.sessionID)?.uuidString.lowercased()
+        let pending = jobID.map { session.sessionID == pendingReference($0) } == true
+        guard conversation != nil || pending else { return nil }
+        let candidates = (jobs ?? self.jobs(for: session.account)).filter { job in
+            guard job.kind == "background", let id = job.id, validJobID(id),
+                  jobID == nil || jobID == id else { return false }
+            return pending || job.conversationID == conversation
         }
+        if candidates.count == 1 { return candidates.first }
+        let running = candidates.filter(\.canQueue)
+        return running.count == 1 ? running.first : nil
     }
 
     static func awaitingConversationID(_ session: Handoff) -> Bool {

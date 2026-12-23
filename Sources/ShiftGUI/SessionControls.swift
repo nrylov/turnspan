@@ -57,13 +57,17 @@ final class SessionControls: ObservableObject {
         isCodex || [.antigravity, .grok].contains(session.account.provider) && !session.desktop
     }
 
+    var canConnectLive: Bool {
+        isCodex && session.account.configDirectory.isEmpty
+    }
+
     init(session: Handoff, draft: String = "", host: HostAccess = HostAccess()) {
         self.host = host
         self.session = session
         self.draft = draft
     }
 
-    func connect(new: Bool = false) async throws {
+    func connect(new: Bool = false, liveOnly: Bool = false) async throws {
         guard available, !connecting, !connected else { return }
         connecting = true
         error = nil
@@ -79,7 +83,7 @@ final class SessionControls: ObservableObject {
 
         // Use the existing Codex daemon when available. Its threads retain their live turn.
         // Fall back only if the daemon connection itself is unavailable.
-        if isCodex, account.configDirectory.isEmpty {
+        if canConnectLive {
             do {
                 try await initialize(account: account, arguments: ["app-server", "proxy"])
             } catch {
@@ -88,6 +92,9 @@ final class SessionControls: ObservableObject {
         }
         do {
             if client == nil {
+                if liveOnly {
+                    throw DeckError("Couldn’t reach the Codex daemon. You can keep following this conversation or queue a message.")
+                }
                 let arguments: [String]
                 switch account.provider {
                 case .codex: arguments = ["app-server", "--stdio"]
@@ -98,6 +105,20 @@ final class SessionControls: ObservableObject {
             }
             guard let client else { throw DeckError("The connection closed.") }
             if isCodex {
+                if liveOnly {
+                    let response = try await client.request("thread/read", ["threadId": existing, "includeTurns": false], timeout: 8)
+                    let thread = response["thread"] as? Object
+                    let state = (thread?["status"] as? Object)?["type"] as? String
+                    guard (thread?["id"] as? String)?.lowercased() == existing.lowercased(),
+                          state == "active" || state == "idle" else {
+                        throw DeckError("This thread isn’t loaded in the shared Codex daemon. Turnspan can still follow it here.")
+                    }
+                }
+                messages.removeAll()
+                tools.removeAll()
+                checklist = nil
+                planNote = nil
+                streamID = nil
                 var parameters: Object = new ? ["cwd": session.directory] : ["threadId": existing, "excludeTurns": true]
                 if new, let options = session.options {
                     if !options.model.isEmpty { parameters["model"] = options.model }

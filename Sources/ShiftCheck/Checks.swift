@@ -415,9 +415,18 @@ struct ShiftCoreTests {
         equal(session.claudeBackgroundJob, shortID)
         equal(ClaudeBackground.job(for: session)?.summary, "Working in Claude Code")
         try ClaudeBackground.queue("Follow-up", in: session)
+        var discovered = record
+        discovered.sessionID = providerID.uppercased()
+        equal(ClaudeBackground.job(for: discovered)?.id, shortID)
+        equal(try ActivityReader.connect(discovered).reply?.queuesFollowUp, true)
+        try ClaudeBackground.queue("Follow-up", in: discovered)
         var mismatched = session
         mismatched.sessionID = UUID().uuidString
         check(ClaudeBackground.job(for: mismatched) == nil)
+        mismatched.claudeBackgroundJob = nil
+        check(ClaudeBackground.job(for: mismatched) == nil)
+        let onDiskOnly = try unwrap(ClaudeBackground.job(for: discovered))
+        check(ClaudeBackground.job(for: discovered, in: [onDiskOnly, onDiskOnly]) == nil)
         for bad in ["/exit", "!echo bad"] {
             do {
                 try ClaudeBackground.queue(bad, in: session)
