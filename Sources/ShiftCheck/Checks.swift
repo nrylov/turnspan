@@ -14,6 +14,7 @@ struct ShiftCoreTests {
         try checks.testStoreKeepsBookmarksAndManualUpdates()
         try await checks.testMobileHostScope()
         try checks.testAddedProjectsStaySeparateFromHistory()
+        try await checks.testProjectSessionSearch()
         checks.testRecentSessionIdentityAndGrouping()
         try checks.testFlexibleAccountProfiles()
         try checks.testDesktopSessionMetadataAndWorkspaceHandoff()
@@ -35,7 +36,7 @@ struct ShiftCoreTests {
         try checks.testGitClaudeAttribution()
         try checks.testTaskRotationPreservesDependencies()
         checks.testSubscriptionLabels()
-        print("30 Turnspan checks passed.")
+        print("31 Turnspan checks passed.")
         let environment = ProcessInfo.processInfo.environment
         if let echo = environment["TURNSPAN_MUSE_ECHO_WRAPPER"] ?? environment["SHIFTDECK_MUSE_ECHO_WRAPPER"] {
             try await checks.testLiveMuseEcho(binary: echo)
@@ -922,5 +923,45 @@ struct ShiftCoreTests {
         let deck = try store.read()
         equal(deck.handoffs.first?.sessionID, link)
         equal(deck.latest("codex")?.quotas.first?.used, 88)
+    }
+
+    func testProjectSessionSearch() async throws {
+        let location = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let projectDirectory = location.appending(path: "project")
+        let worktree = location.appending(path: "linked checkout")
+        let profile = location.appending(path: "profile")
+        let transcripts = profile.appending(path: "projects/fixture")
+        try FileManager.default.createDirectory(at: projectDirectory, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: transcripts, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: location) }
+        var account = Account.standard(.claude)
+        account.configDirectory = profile.path
+        let git = "/usr/bin/git"
+        _ = try Commands.run(git, ["init"], account: account, directory: projectDirectory)
+        _ = try Commands.run(git, ["-c", "user.name=Turnspan Test", "-c", "user.email=test@example.invalid",
+                                   "-c", "commit.gpgsign=false", "commit", "--allow-empty", "-m", "Fixture"],
+                             account: account, directory: projectDirectory)
+        _ = try Commands.run(git, ["worktree", "add", "--detach", worktree.path], account: account, directory: projectDirectory)
+        let project = try unwrap(WorkspaceProject(path: projectDirectory.path))
+        let scope = ProjectSessionScope(project: project)
+        check(scope.includes(worktree.appending(path: "Sources").path))
+        check(!scope.includes(project.path + "-other"))
+        check(!scope.includes(""))
+
+        func saveSession(in folder: String, age: TimeInterval) throws -> String {
+            let id = UUID().uuidString
+            let file = transcripts.appending(path: id + ".jsonl")
+            let row: Usage.Object = ["type": "user", "message": ["content": "Project fixture"], "cwd": folder]
+            try JSONSerialization.data(withJSONObject: row).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: Date.now.addingTimeInterval(-age)], ofItemAtPath: file.path)
+            return id
+        }
+        for index in 0..<25 { _ = try saveSession(in: project.path + "-other", age: Double(index)) }
+        let rootID = try saveSession(in: project.path, age: 50)
+        let worktreeID = try saveSession(in: worktree.appending(path: "Sources").path, age: 60)
+        let result = await Sessions.projectSearch(project, accounts: [account])
+        equal(result.sessions.map(\.reference), [rootID, worktreeID])
+        equal(result.sessions.last?.directory, worktree.appending(path: "Sources").path)
+        check(result.issues.isEmpty)
     }
 }

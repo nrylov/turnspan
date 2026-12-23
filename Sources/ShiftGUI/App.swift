@@ -355,6 +355,11 @@ struct DashboardView: View {
     @State private var expandedHistoryAccounts: Set<String> = []
     @State private var sessionAccount = ""
     @State private var project = ""
+    @State private var projectSearchPath = ""
+    @State private var projectSearch: ProjectSessionSearch?
+    @State private var projectSearchIssue: String?
+    @State private var projectSearching = false
+    @State private var projectScan = 0
     @State private var addingProject = false
     @State private var coordinatorGoal = ""
     @State private var coordinatorWorkspace = ""
@@ -397,8 +402,9 @@ struct DashboardView: View {
             }
         }
         .task { await model.scan() }
+        .task(id: projectSearchRequest) { await searchProject() }
         .onChange(of: page) { _, value in
-            if value == .sessions { Task { await model.scan() } }
+            if value == .sessions && project.isEmpty { Task { await model.scan() } }
         }
         .sheet(isPresented: $bookmark) { BookmarkForm(model: model) }
         .sheet(item: $editing) { AccountForm(model: model, account: $0) }
@@ -411,6 +417,28 @@ struct DashboardView: View {
 
     private var hasSessionHistory: Bool { page == .sessions || activeDraft != nil || model.sessionPage != nil }
     private var historyVisible: Bool { hasSessionHistory && showSessionHistory }
+    private var projectSearchRequest: String? {
+        !model.demo && page == .sessions && !project.isEmpty ? "\(projectScan):\(project)" : nil
+    }
+    private var selectedProjectSearch: ProjectSessionSearch? { projectSearchPath == project ? projectSearch : nil }
+
+    private func searchProject() async {
+        guard projectSearchRequest != nil else { projectSearching = false; return }
+        let path = project
+        if projectSearchPath != path { projectSearch = nil }
+        projectSearchPath = path
+        projectSearchIssue = nil
+        projectSearching = true
+        do {
+            let result: ProjectSessionSearch = try await model.host.call(.projectSessions(path))
+            guard !Task.isCancelled else { return }
+            projectSearch = result
+        } catch {
+            guard !Task.isCancelled else { return }
+            projectSearchIssue = error.localizedDescription
+        }
+        projectSearching = false
+    }
 
     private var workspaceContent: some View {
         ZStack {
@@ -715,6 +743,16 @@ struct DashboardView: View {
                 .font(.system(size: 30, weight: .semibold))
                 .lineLimit(1)
                 .accessibilityAddTraits(.isHeader)
+            if !project.isEmpty && !model.demo {
+                if projectSearching {
+                    Label("Finding sessions across providers…", systemImage: "magnifyingglass")
+                        .font(.subheadline).foregroundStyle(muted)
+                } else if let result = selectedProjectSearch, !result.sessions.isEmpty {
+                    let count = result.sessions.count
+                    Text(count == 1 ? "1 session found" : "\(count) sessions found")
+                        .font(.subheadline).foregroundStyle(muted)
+                }
+            }
             HStack(spacing: 9) {
                 Button("New session", systemImage: "plus") { beginCompose() }
                     .buttonStyle(DeckPrimaryButton())
@@ -732,26 +770,34 @@ struct DashboardView: View {
     private var sessionHistory: some View {
         let accounts = model.deck.accounts
         let enabled = Set(accounts.filter(\.enabled).map(\.id))
-        let recentByID = Dictionary(uniqueKeysWithValues: Sessions.distinct(
+        let cached = Sessions.distinct(
             (model.deck.recentSessions ?? [:]).values.flatMap { $0 }
-        ).map { ($0.id, $0) })
+        )
+        let result = selectedProjectSearch
+        let confirmed = Set(result?.sessions.map(\.id) ?? [])
+        let recentByID = Dictionary(uniqueKeysWithValues: Sessions.distinct((result?.sessions ?? []) + cached).map { ($0.id, $0) })
         let bookmarks = model.deck.handoffs.reversed().compactMap { bookmark -> Handoff? in
             let identity = Sessions.identity(accountID: bookmark.account.id, reference: bookmark.sessionID)
             var row = bookmark
             if row.directory.isEmpty { row.directory = recentByID[identity]?.directory ?? "" }
             if let account = accounts.first(where: { $0.id == row.account.id }) { row.account = account }
-            return matches(row.title, directory: row.directory, accountID: row.account.id) ? row : nil
+            return matches(row.title, directory: row.directory, accountID: row.account.id,
+                           confirmedProject: confirmed.contains(identity)) ? row : nil
         }
         let bookmarkIDs = Set(bookmarks.filter { !$0.sessionID.isEmpty }.map {
             Sessions.identity(accountID: $0.account.id, reference: $0.sessionID)
         })
         let recent = Sessions.grouped(recentByID.values.filter {
             enabled.contains($0.accountID) && !bookmarkIDs.contains($0.id)
-                && matches($0.title, directory: $0.directory, accountID: $0.accountID)
+                && matches($0.title, directory: $0.directory, accountID: $0.accountID,
+                           confirmedProject: confirmed.contains($0.id) || ($0.workspaceDirectories ?? []).contains {
+                               ProjectSessionSearch.includes($0, in: result?.folders ?? [project])
+                           })
         })
         let byAccount = Dictionary(grouping: recent, by: \.latest.accountID)
+        let issues = project.isEmpty ? model.deck.sessionErrors ?? [:] : result?.issues ?? [:]
         let accountsWithErrors = accounts.filter {
-            $0.enabled && (sessionAccount.isEmpty || sessionAccount == $0.id) && model.deck.sessionErrors?[$0.id] != nil
+            $0.enabled && (sessionAccount.isEmpty || sessionAccount == $0.id) && issues[$0.id] != nil
         }
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
@@ -760,12 +806,15 @@ struct DashboardView: View {
                 Spacer()
                 Button { bookmark = true } label: { Image(systemName: "bookmark") }
                     .help("Bookmark a session link").accessibilityLabel("Bookmark link")
-                Button { Task { await model.scan() } } label: {
-                    if model.scanning { ProgressView().controlSize(.small) }
+                Button {
+                    if project.isEmpty { Task { await model.scan() } }
+                    else { projectScan += 1 }
+                } label: {
+                    if project.isEmpty ? model.scanning : projectSearching { ProgressView().controlSize(.small) }
                     else { Image(systemName: "arrow.clockwise") }
                 }
                 .help("Scan for sessions").accessibilityLabel("Scan for sessions")
-                .disabled(model.demo || model.scanning || model.refreshing)
+                .disabled(model.demo || (project.isEmpty ? model.scanning || model.refreshing : projectSearching))
             }
             .buttonStyle(.borderless)
             .padding(.horizontal, 6).padding(.bottom, 8)
@@ -788,13 +837,21 @@ struct DashboardView: View {
                         }
                     }
                     if recent.isEmpty && bookmarks.isEmpty {
-                        Text(model.demo ? "Switch to live data to find your sessions." : "No matching sessions.")
+                        Text(model.demo ? "Switch to live data to find your sessions."
+                             : projectSearching ? "Looking through provider history…" : "No matching sessions.")
                             .font(.caption).foregroundStyle(muted).padding(6)
+                    }
+                    if !project.isEmpty, let projectSearchIssue {
+                        Text(projectSearchIssue).font(.caption).foregroundStyle(.orange).padding(6)
+                    }
+                    if let result, !result.limitedAccounts.isEmpty {
+                        Text("Showing the matches found within each provider’s search limit.")
+                            .font(.caption2).foregroundStyle(muted).padding(6)
                     }
                     if !accountsWithErrors.isEmpty {
                         DisclosureGroup("Provider scan details") {
                             ForEach(accountsWithErrors) { account in
-                                if let problem = model.deck.sessionErrors?[account.id] {
+                                if let problem = issues[account.id] {
                                     Text("\(account.name) · \(problem)").font(.caption).padding(.vertical, 3)
                                 }
                             }
@@ -918,9 +975,9 @@ struct DashboardView: View {
         UUID(uuidString: URL(string: reference)?.lastPathComponent ?? reference)
     }
 
-    private func matches(_ title: String, directory: String, accountID: String) -> Bool {
+    private func matches(_ title: String, directory: String, accountID: String, confirmedProject: Bool = false) -> Bool {
         let term = sessionSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        return (project.isEmpty || directory == project)
+        return (project.isEmpty || confirmedProject || ProjectSessionSearch.includes(directory, in: selectedProjectSearch?.folders ?? [project]))
             && (sessionAccount.isEmpty || accountID == sessionAccount)
             && (term.isEmpty || title.localizedCaseInsensitiveContains(term) || directory.localizedCaseInsensitiveContains(term))
     }

@@ -12,7 +12,7 @@ Usage
   turnspan pin TITLE URL [--account ID]   Save a provider session link
   turnspan accounts           List enabled account IDs
   turnspan mcp --account ID   Share session status over local MCP
-  turnspan sessions [--scan]   List recent sessions and saved links
+  turnspan sessions [--scan | --project DIR]   List recent or project sessions
   turnspan inspect ID [--messages]   Inspect a locally discovered session
   turnspan cutoff ID PERCENT    Update a subscription cutoff
   turnspan usage ID PERCENT [LABEL] [RESET-ISO8601]
@@ -110,6 +110,21 @@ struct CLI {
         case "mcp":
             try SessionMCP(store: store, arguments: Array(arguments.dropFirst())).run()
         case "sessions":
+            if arguments.dropFirst().first == "--project" {
+                guard arguments.count == 3 else { throw DeckError("Usage: turnspan sessions --project DIR") }
+                let path = URL(fileURLWithPath: (arguments[2] as NSString).expandingTildeInPath).absoluteURL.path
+                let result: ProjectSessionSearch = try await HostAccess().call(.projectSessions(path))
+                for session in result.sessions {
+                    print("\(clean(session.title))  ·  \(clean(session.accountID))  \(clean(session.reference))")
+                }
+                for (account, error) in result.issues.sorted(by: { $0.key < $1.key }) {
+                    FileHandle.standardError.write(Data("\(clean(account)): \(clean(error))\n".utf8))
+                }
+                if !result.limitedAccounts.isEmpty {
+                    FileHandle.standardError.write(Data("Some providers reached the project search limit.\n".utf8))
+                }
+                return
+            }
             let deck = if arguments.contains("--scan") { try await store.refreshSessions() } else { try store.read() }
             for session in deck.handoffs.reversed() {
                 print("\(clean(session.title))  ·  \(session.account.provider.name)  \(clean(session.sessionID))")

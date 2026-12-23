@@ -8,6 +8,7 @@ public struct RecentSession: Codable, Identifiable, Sendable {
     public let updated: Date?
     public let desktop: Bool
     public var attachInTerminal: Bool? = nil
+    public var workspaceDirectories: [String]? = nil
     public var id: String { Sessions.identity(accountID: accountID, reference: reference) }
 
     public func handoff(for account: Account, reference override: String? = nil) -> Handoff {
@@ -84,7 +85,7 @@ public enum Sessions {
         grokFolders(home: home).first { $0.lastPathComponent.lowercased() == id.lowercased() }
     }
 
-    static func grok(_ account: Account, home: URL = .homeDirectory) -> [RecentSession] {
+    static func grok(_ account: Account, home: URL = .homeDirectory, scope: ProjectSessionScope? = nil) -> [RecentSession] {
         let sessions = grokFolders(home: home).compactMap { folder -> RecentSession? in
             let summary = folder.appending(path: "summary.json")
             guard let size = (try? summary.resourceValues(forKeys: [.fileSizeKey]))?.fileSize, size < 512_000,
@@ -92,25 +93,29 @@ public enum Sessions {
                   let row = Usage.json(String(decoding: data, as: UTF8.self)),
                   let info = row["info"] as? Usage.Object, let id = uuid(info["id"]),
                   id.lowercased() == folder.lastPathComponent.lowercased(), row["session_kind"] as? String != "subagent" else { return nil }
+            let directory = info["cwd"] as? String ?? ""
+            guard scope?.includes(directory) != false else { return nil }
             return RecentSession(accountID: account.id, reference: id,
                 title: title(row["generated_title"], row["session_summary"], fallback: "Grok session"),
-                directory: info["cwd"] as? String ?? "",
+                directory: directory,
                 updated: isoDate((row["last_active_at"] ?? row["updated_at"]) as? String), desktop: false)
         }
-        return Array(sorted(sessions).prefix(30))
+        return scope == nil ? Array(sorted(sessions).prefix(30)) : sorted(sessions)
     }
 
     private static func codex(_ account: Account) throws -> [RecentSession] {
         let result = try Commands.rpc(account, arguments: ["app-server", "--listen", "stdio://"],
                                       method: "thread/list", params: ["limit": 40, "sortKey": "updated_at", "useStateDbOnly": true])
         guard let rows = result["data"] as? [Usage.Object] else { return [] }
-        return rows.compactMap { row in
-            guard let id = uuid(row["id"]), row["ephemeral"] as? Bool != true else { return nil }
-            let useDesktop = account.supportsDesktop
-            return RecentSession(accountID: account.id, reference: useDesktop ? "codex://threads/\(id)" : id,
-                                 title: title(row["name"], row["preview"], fallback: "Codex session"),
-                                 directory: row["cwd"] as? String ?? "", updated: date(row["updatedAt"]), desktop: useDesktop)
-        }
+        return rows.compactMap { codexSession($0, account: account) }
+    }
+
+    static func codexSession(_ row: Usage.Object, account: Account) -> RecentSession? {
+        guard let id = uuid(row["id"]), row["ephemeral"] as? Bool != true else { return nil }
+        let useDesktop = account.supportsDesktop
+        return RecentSession(accountID: account.id, reference: useDesktop ? "codex://threads/\(id)" : id,
+                             title: title(row["name"], row["preview"], fallback: "Codex session"),
+                             directory: row["cwd"] as? String ?? "", updated: date(row["updatedAt"]), desktop: useDesktop)
     }
 
     static func muse(_ account: Account) throws -> [RecentSession] {
@@ -121,12 +126,9 @@ public enum Sessions {
         let attachable = Set(running.compactMap { $0["attachable"] as? Bool == true ? uuid($0["sessionId"]) : nil })
         let rows = result["sessions"] as? [Usage.Object] ?? []
         var sessions = rows.compactMap { row -> RecentSession? in
-            guard let id = uuid(row["sessionId"]) else { return nil }
-            return RecentSession(accountID: account.id, reference: id,
-                       title: museTitle(row, folder: row["workspaceRoot"] as? String),
-                       directory: row["workspaceRoot"] as? String ?? "",
-                       updated: isoDate(row["lastActivityAt"] as? String ?? row["updatedAt"] as? String),
-                       desktop: false, attachInTerminal: attachable.contains(id))
+            guard var session = museSession(row, account: account) else { return nil }
+            session.attachInTerminal = attachable.contains(session.reference)
+            return session
         }
         let listed = Set(sessions.map(\.reference))
         sessions += running.compactMap { row in
@@ -136,6 +138,15 @@ public enum Sessions {
                        directory: "", updated: .now, desktop: false, attachInTerminal: attachable.contains(id))
         }
         return Array(sorted(sessions).prefix(30))
+    }
+
+    static func museSession(_ row: Usage.Object, account: Account) -> RecentSession? {
+        guard let id = uuid(row["sessionId"]) else { return nil }
+        return RecentSession(accountID: account.id, reference: id,
+                   title: museTitle(row, folder: row["workspaceRoot"] as? String),
+                   directory: row["workspaceRoot"] as? String ?? "",
+                   updated: isoDate(row["lastActivityAt"] as? String ?? row["updatedAt"] as? String), desktop: false,
+                   workspaceDirectories: row["workspaceRoots"] as? [String])
     }
 
     static func museTitle(_ row: Usage.Object, folder: String?) -> String {
@@ -164,9 +175,11 @@ public enum Sessions {
         return "Muse session"
     }
 
-    static func antigravity(_ account: Account, home: URL = .homeDirectory) throws -> [RecentSession] {
+    static func antigravity(_ account: Account, home: URL = .homeDirectory,
+                            scope: ProjectSessionScope? = nil) throws -> [RecentSession] {
         var results: [RecentSession] = []
         var failed: Error?
+        var readIndex = false
         for (folder, desktop) in [("antigravity", true), ("antigravity-cli", false)] {
             let db = home.appending(path: ".gemini/\(folder)/conversation_summaries.db")
             if !FileManager.default.fileExists(atPath: db.path) { continue }
@@ -175,22 +188,30 @@ public enum Sessions {
             FROM conversation_summaries
             WHERE parent_conversation_id = '' AND step_count > 0
               AND (source != 'CORTEX_TRAJECTORY_SOURCE_CLI' OR \(desktop ? 0 : 1))
-            ORDER BY last_modified_time DESC LIMIT 30
+            ORDER BY last_modified_time DESC \(scope == nil ? "LIMIT 30" : "")
             """
             do {
                 let rows = try summaryRows(db: db, query: query, account: account)
+                readIndex = true
                 results += rows.compactMap { row in
                     guard let id = uuid(row["conversation_id"]) else { return nil }
                     let data = Data((row["workspace_uris"] as? String ?? "").utf8)
                     let uris = (try? JSONSerialization.jsonObject(with: data)) as? [String] ?? []
-                    let folder = uris.compactMap(URL.init(string:)).first(where: \.isFileURL)?.path ?? ""
+                    let folders = uris.compactMap(URL.init(string:)).filter(\.isFileURL).map(\.path)
+                    if let scope, !folders.contains(where: scope.includes) { return nil }
                     return RecentSession(accountID: account.id, reference: id,
                              title: title(row["title"], row["preview"], fallback: "Antigravity session"),
-                             directory: folder, updated: isoDate(row["last_modified_time"] as? String), desktop: desktop)
+                             directory: folders.first ?? "", updated: isoDate(row["last_modified_time"] as? String), desktop: desktop,
+                             workspaceDirectories: folders.count > 1 ? folders : nil)
                 }
             } catch { failed = error }
         }
         if results.isEmpty {
+            if scope != nil {
+                if !readIndex, let failed { throw failed }
+                if !readIndex { throw DeckError("No local Antigravity workspace index is available.") }
+                return []
+            }
             do {
                 let binary = try Commands.binary(account)
                 let help = try Commands.run(binary, ["conversations", "list", "--help"], account: account, timeout: 5)
@@ -200,7 +221,8 @@ public enum Sessions {
             } catch { throw failed ?? error }
         }
         var seen: Set<String> = []
-        return Array(sorted(results).filter { seen.insert($0.reference).inserted }.prefix(40))
+        let distinct = sorted(results).filter { seen.insert($0.reference).inserted }
+        return scope == nil ? Array(distinct.prefix(40)) : distinct
     }
 
     static func summaryRows(db: URL, query: String, account: Account) throws -> [Usage.Object] {
@@ -269,7 +291,7 @@ public enum Sessions {
     }
 
     static func claude(_ account: Account, home: URL = .homeDirectory,
-                       inventory: ClaudeDesktopInventory? = nil) throws -> [RecentSession] {
+                       inventory: ClaudeDesktopInventory? = nil, scope: ProjectSessionScope? = nil) throws -> [RecentSession] {
         let inventory = inventory ?? ClaudeDesktopInventory(accounts: [account], home: home)
         let desktop = try inventory.sessions[account.id]?.get() ?? []
         let profile = AccountProfiles.profileKey(account, home: home) ?? home.appending(path: ".claude").path
@@ -286,11 +308,14 @@ public enum Sessions {
                 cli.append((file, id, date))
             }
         }
-        let recent = cli.sorted { $0.date > $1.date }.prefix(24).compactMap { session -> RecentSession? in
+        let sortedCLI = cli.sorted { $0.date > $1.date }
+        let recent = (scope == nil ? sortedCLI.prefix(24) : sortedCLI[...]).compactMap { session -> RecentSession? in
             guard let handle = try? FileHandle(forReadingFrom: session.file) else { return nil }
             defer { try? handle.close() }
             let data = (try? handle.read(upToCount: 64 * 1024)) ?? Data()
             let rows = String(decoding: data, as: UTF8.self).split(whereSeparator: \.isNewline).compactMap { Usage.json(String($0)) }
+            let cwd = rows.lazy.compactMap { $0["cwd"] as? String }.first ?? ""
+            guard scope?.includes(cwd) != false else { return nil }
             let firstPrompt = rows.lazy.filter { $0["type"] as? String == "user" && $0["isMeta"] as? Bool != true }
                 .compactMap { row -> String? in
                     let content = (row["message"] as? Usage.Object)?["content"]
@@ -298,12 +323,12 @@ public enum Sessions {
                     return (content as? [Usage.Object])?.first { $0["type"] as? String == "text" }?["text"] as? String
                 }
                 .first { !$0.hasPrefix("<") }
-            let cwd = rows.lazy.compactMap { $0["cwd"] as? String }.first ?? ""
             return RecentSession(accountID: account.id, reference: session.id,
                 title: title(firstPrompt, nil, fallback: "Claude Code session"),
                 directory: cwd, updated: session.date, desktop: false)
         }
-        return Array(distinct(desktop.filter { !$0.archived }.map(\.session) + recent).prefix(30))
+        let combined = distinct(desktop.filter { !$0.archived && scope?.includes($0.session.directory) != false }.map(\.session) + recent)
+        return scope == nil ? Array(combined.prefix(30)) : combined
     }
 
     private static func claudeDesktop(_ account: Account, home: URL) throws -> [ClaudeDesktopSession] {
