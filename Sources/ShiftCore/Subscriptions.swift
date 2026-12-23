@@ -85,10 +85,12 @@ public struct AccountSetupStatus: Codable, Sendable {
     public let email: String?
     public let plan: String?
     public let duplicateOf: String?
+    public let signInCommand: String?
 
     static func read(_ account: Account, peers: [Account]) -> Self {
-        let binary = try? Commands.binary(account)
-        guard binary != nil else { return Self(binary: nil, signedIn: nil, email: nil, plan: nil, duplicateOf: nil) }
+        guard let binary = try? Commands.binary(account) else {
+            return Self(binary: nil, signedIn: nil, email: nil, plan: nil, duplicateOf: nil, signInCommand: nil)
+        }
         let identity = try? Subscriptions.inspect(account)
         var duplicate: String?
         if let email = identity?.email {
@@ -99,6 +101,7 @@ public struct AccountSetupStatus: Codable, Sendable {
             }?.name
         }
         return Self(binary: binary, signedIn: identity?.signedIn, email: identity?.email,
-                    plan: identity?.plan?.name, duplicateOf: duplicate)
+                    plan: identity?.plan?.name, duplicateOf: duplicate,
+                    signInCommand: account.provider == .claude ? Launch.claudeSignInCommand(account, binary: binary) : nil)
     }
 }

@@ -2,6 +2,10 @@ import Darwin
 import Foundation
 
 public enum Commands {
+    static let signInOverrides = ["OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
+        "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+        "GOOGLE_API_KEY", "GEMINI_API_KEY", "META_API_KEY", "XAI_API_KEY", "GROK_API_KEY", "CLAUDE_CONFIG_DIR"]
+
     public static func binary(_ account: Account) throws -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         let searchPath = ProcessInfo.processInfo.environment["PATH"]?.split(separator: ":").map(String.init) ?? []
@@ -25,13 +29,9 @@ public enum Commands {
 
     public static func environment(_ account: Account) -> [String: String] {
         var values = ProcessInfo.processInfo.environment
-        for key in ["OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN",
-                    "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
-                    "CLAUDE_CODE_USE_FOUNDRY", "GOOGLE_API_KEY", "GEMINI_API_KEY", "META_API_KEY",
-                    "XAI_API_KEY", "GROK_API_KEY"] {
+        for key in signInOverrides {
             values[key] = nil
         }
-        values["CLAUDE_CONFIG_DIR"] = nil
         if let variable = account.provider.profileVariable, let profile = profile(account) { values[variable] = profile }
         values["LC_ALL"] = "en_US.UTF-8"
         values["NO_COLOR"] = "1"
@@ -123,6 +123,7 @@ public enum Usage {
         let cli = try Commands.binary(account)
         if let profile = Commands.profile(account),
            !FileManager.default.fileExists(atPath: profile) {
+            if account.provider == .claude { throw DeckError(ClaudeConnection.signInRequired) }
             throw DeckError("Sign in to this \(account.provider.name) profile from Accounts.")
         }
         let output: String
@@ -140,8 +141,18 @@ public enum Usage {
             quotas = codex(output)
         case .claude:
             try requireVersion([2, 1, 329], command: cli, account: account)
-            output = try Commands.run(cli, ["-p", "--no-session-persistence", "/usage"], account: account)
-            quotas = claude(output)
+            do {
+                output = try Commands.run(cli, ["-p", "--no-session-persistence", "/usage"], account: account)
+                quotas = claude(output)
+            } catch {
+                if (try? ClaudeConnection.check(account).signedIn) == false {
+                    throw DeckError(ClaudeConnection.signInRequired)
+                }
+                throw error
+            }
+            if quotas.isEmpty, (try? ClaudeConnection.check(account).signedIn) == false {
+                throw DeckError(ClaudeConnection.signInRequired)
+            }
         case .muse, .grok, .antigravity:
             if account.provider == .antigravity {
                 try requireVersion([1, 5, 22], command: cli, account: account)

@@ -796,7 +796,21 @@ struct ShiftCoreTests {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = Store(directory: root)
         var account = Account.standard(.claude)
-        account.binary = "/fixture/provider-binary"
+        let binary = root.appending(path: "fixture-claude")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try """
+        #!/bin/sh
+        case "$1" in
+            --version) echo '2.1.352 (Claude Code)' ;;
+            auth) echo '{"loggedIn":true,"subscriptionType":"max","planTier":"max_20x"}' ;;
+            -p) echo 'Current week (all models): 32% used' ;;
+        esac
+        """.write(to: binary, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: binary.path)
+        account.binary = binary.path
+        var secondary = Account(id: "claude-extra", provider: .claude, name: "Secondary", plan: "",
+                                configDirectory: root.appending(path: "unconnected").path)
+        secondary.binary = binary.path
         var hidden = Account.standard(.codex)
         hidden.enabled = false
         var saved = Handoff(account: account, role: .implementer, title: "Shared fixture", directory: "/private/repos/workspace", desktop: false)
@@ -806,7 +820,7 @@ struct ShiftCoreTests {
         disabled.title = "Disabled fixture"
         disabled.account = hidden
         try store.update {
-            $0.accounts = [account, hidden]
+            $0.accounts = [account, secondary, hidden]
             $0.handoffs = [saved, disabled]
         }
         func call(_ arguments: [String: Any]) async throws -> [String: Any] {
@@ -819,6 +833,17 @@ struct ShiftCoreTests {
         let body = String(decoding: encoded, as: UTF8.self)
         check(body.contains("Shared fixture"))
         check(!body.contains("Disabled fixture") && !body.contains("/private/repos") && !body.contains(account.binary))
+        let refreshed = try await call(["version": 1, "action": "refresh-usage"])
+        let refreshedData = try unwrap(Data(base64Encoded: refreshed["value"] as? String ?? ""))
+        let refreshedBody = try unwrap(JSONSerialization.jsonObject(with: refreshedData) as? [String: Any])
+        let accounts = try unwrap(refreshedBody["accounts"] as? [[String: Any]])
+        let primary = try unwrap(accounts.first { $0["id"] as? String == account.id })
+        let extra = try unwrap(accounts.first { $0["id"] as? String == secondary.id })
+        equal(primary["plan"] as? String, "Claude Max 20×")
+        equal((primary["quotas"] as? [[String: Any]])?.first?["used"] as? Double, 32)
+        equal(extra["usageError"] as? String, "Sign in to this Claude Code profile on the Mac to read its plan and usage.")
+        check(!String(decoding: refreshedData, as: UTF8.self).contains(secondary.configDirectory))
+        equal(extra["plan"] as? String, "")
         let forbidden = try await call(["version": 1, "action": "launch", "directory": "/"])
         check(forbidden["error"] != nil)
         let notOwned = try await call(["version": 1, "action": "activity", "accountID": hidden.id, "reference": saved.sessionID])

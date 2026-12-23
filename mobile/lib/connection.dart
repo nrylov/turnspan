@@ -102,6 +102,9 @@ class SSHStudio implements StudioConnection {
   Future<Json> snapshot({bool scan = false}) async =>
       await _request({'action': scan ? 'scan' : 'snapshot'}) as Json;
 
+  Future<Json> refreshUsage() async =>
+      await _request({'action': 'refresh-usage'}) as Json;
+
   @override
   Future<Json> activity(Json session) async =>
       await _request(_sessionRequest('activity', session)) as Json;
@@ -156,7 +159,7 @@ class SSHStudio implements StudioConnection {
       final bytes = await _exchange(
         client,
         request,
-      ).timeout(Duration(seconds: request['action'] == 'scan' ? 55 : 32));
+      ).timeout(Duration(seconds: request['action'] == 'reply' ? 32 : 55));
       return decodeResponse(bytes);
     } on StudioException {
       rethrow;

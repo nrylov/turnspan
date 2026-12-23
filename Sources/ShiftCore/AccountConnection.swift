@@ -1,6 +1,8 @@
 import Foundation
 
 public struct ClaudeConnection: Codable, Sendable {
+    static let signInRequired = "Sign in to this Claude Code profile to read its plan and usage."
+
     public let signedIn: Bool
     public let accountEmail: String?
     public let plan: String?

@@ -52,7 +52,7 @@ class _StudioHomeState extends State<StudioHome> {
   SessionDrafts drafts = SessionDrafts();
   final storage = PageStorageBucket();
   StudioSettings? settings;
-  StudioConnection? studio;
+  SSHStudio? studio;
   Json? snapshot;
   String? error;
   bool loading = true;
@@ -99,7 +99,7 @@ class _StudioHomeState extends State<StudioHome> {
     refresh();
   }
 
-  Future<void> refresh({bool scan = false}) async {
+  Future<void> refresh({bool scan = false, bool usage = false}) async {
     final connection = studio;
     if (loading || connection == null) return;
     setState(() {
@@ -107,7 +107,9 @@ class _StudioHomeState extends State<StudioHome> {
       error = null;
     });
     try {
-      final value = await connection.snapshot(scan: scan);
+      final value = usage
+          ? await connection.refreshUsage()
+          : await connection.snapshot(scan: scan);
       if (!mounted || studio != connection) return;
       setState(() => snapshot = value);
     } catch (issue) {
@@ -150,8 +152,10 @@ class _StudioHomeState extends State<StudioHome> {
         actions: [
           if (studio != null)
             IconButton(
-              tooltip: 'Scan for sessions',
-              onPressed: loading ? null : () => refresh(scan: true),
+              tooltip: tab == 0 ? 'Scan for sessions' : 'Recheck usage',
+              onPressed: loading
+                  ? null
+                  : () => refresh(scan: tab == 0, usage: tab == 1),
               icon: const Icon(Icons.refresh_rounded),
             ),
           IconButton(
@@ -282,7 +286,7 @@ class _StudioHomeState extends State<StudioHome> {
   }
 
   Widget usageView(Json snapshot) => RefreshIndicator(
-    onRefresh: refresh,
+    onRefresh: () => refresh(usage: true),
     child: ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.all(16),
@@ -300,7 +304,15 @@ class _StudioHomeState extends State<StudioHome> {
                   ),
                   if ((item['plan'] as String).isNotEmpty)
                     Text(item['plan'] as String),
-                  if (jsonRows(item['quotas']).isEmpty)
+                  if (item['usageError'] case final String issue)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        issue,
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    )
+                  else if (jsonRows(item['quotas']).isEmpty)
                     const Padding(
                       padding: EdgeInsets.only(top: 12),
                       child: Text('No quota reading'),

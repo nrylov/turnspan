@@ -28,6 +28,7 @@ public enum MobileHost {
         let provider: String
         let plan: String
         let quotas: [Quota]
+        let usageError: String?
     }
 
     private struct Session: Encodable {
@@ -93,12 +94,21 @@ public enum MobileHost {
 
     private static func perform(_ request: Request, store: Store, encoder: JSONEncoder) async throws -> Data {
         switch request.action {
-        case "snapshot", "scan":
-            let deck = if request.action == "scan" { try await store.refreshSessions() } else { try store.read() }
+        case "snapshot", "scan", "refresh-usage":
+            let deck = switch request.action {
+            case "scan": try await store.refreshSessions()
+            case "refresh-usage": try await store.refresh(force: true, includeSessions: false)
+            default: try store.read()
+            }
             let accounts = deck.accounts.filter(\.enabled).map { account in
-                Subscription(id: account.id, name: account.name, provider: account.provider.name,
-                             plan: deck.detectedPlans?[account.id]?.name ?? account.plan,
-                             quotas: deck.latest(account.id)?.quotas ?? [])
+                let usageError = switch deck.errors[account.id] {
+                case nil: nil as String?
+                case ClaudeConnection.signInRequired: "Sign in to this Claude Code profile on the Mac to read its plan and usage."
+                default: "Usage check failed. Open Accounts on the Mac to check this profile."
+                }
+                return Subscription(id: account.id, name: account.name, provider: account.provider.name,
+                                    plan: deck.detectedPlans?[account.id]?.name ?? account.plan,
+                                    quotas: deck.latest(account.id)?.quotas ?? [], usageError: usageError)
             }
             return try encoder.encode(Snapshot(host: Host.current().localizedName ?? "Turnspan host",
                                                accounts: accounts, sessions: entries(in: deck).prefix(200).map {

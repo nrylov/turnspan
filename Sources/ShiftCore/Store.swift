@@ -55,7 +55,7 @@ public struct Store: Sendable {
         return deck
     }
 
-    public func refresh(force: Bool = false) async throws -> Deck {
+    public func refresh(force: Bool = false, includeSessions: Bool = true) async throws -> Deck {
         let initial = try read()
         if !force, let last = initial.lastRefresh, Date.now.timeIntervalSince(last) < Double(initial.interval * 60) {
             return initial
@@ -83,7 +83,7 @@ public struct Store: Sendable {
             for await value in group { values.append(value) }
             return values
         }
-        _ = try update { current in
+        let updated = try update { current in
             current.lastRefresh = Date.now
             var plans = current.detectedPlans ?? [:]
             var duplicates = current.duplicateAccountIDs ?? []
@@ -111,7 +111,7 @@ public struct Store: Sendable {
             current.duplicateAccountIDs = duplicates
             current.detectedPlans = plans
         }
-        return try await refreshSessions()
+        return includeSessions ? try await refreshSessions() : updated
     }
 
     public func discoverAccounts() throws -> Deck {

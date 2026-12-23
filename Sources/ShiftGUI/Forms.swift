@@ -629,7 +629,7 @@ struct AccountForm: View {
     private var setup: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Provider sign-in").font(.headline)
+                Text(account.provider == .claude ? "Claude Code sign-in" : "Provider sign-in").font(.headline)
                 Spacer()
                 Button(checking ? "Checking…" : "Check setup") { Task { await checkConnection() } }
                     .disabled(checking || saving || model.demo)
@@ -650,10 +650,23 @@ struct AccountForm: View {
                 }
             }
             if openedSignIn {
-                Text("Finish signing in through the provider, then return here and choose Check setup.")
+                Text("Finish signing in, then choose Check setup.")
                     .font(.caption).foregroundStyle(muted)
             }
             if account.provider == .claude {
+                if account.desktopDataDirectory != nil, status?.signedIn != true {
+                    Text("Desktop sessions are linked. Connect the same account in Claude Code to see its plan and usage.")
+                        .font(.caption).foregroundStyle(muted)
+                }
+                if model.remote != nil, let command = status?.signInCommand {
+                    Button("Copy sign-in command") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(command, forType: .string)
+                        openedSignIn = true
+                    }
+                    Text("Run this command in an SSH terminal on \(model.hostName).")
+                        .font(.caption).foregroundStyle(muted)
+                }
                 TextField("Email for browser sign-in (optional)", text: $emailHint).textFieldStyle(.roundedBorder)
             }
             HStack {
@@ -713,7 +726,14 @@ struct AccountForm: View {
         defer { checking = false }
         do {
             let checked: AccountSetupStatus = try await model.host.call(.accountSetupStatus(current))
-            if current.configDirectory == account.configDirectory && current.binary == account.binary { status = checked }
+            guard current.configDirectory == account.configDirectory && current.binary == account.binary else { return }
+            status = checked
+            if openedSignIn, checked.signedIn == true, checked.duplicateOf == nil,
+               model.deck.accounts.contains(where: { $0.id == current.id && $0.configDirectory == current.configDirectory
+                   && $0.binary == current.binary }) {
+                openedSignIn = false
+                await model.refresh()
+            }
         } catch { self.error = error.localizedDescription }
     }
 

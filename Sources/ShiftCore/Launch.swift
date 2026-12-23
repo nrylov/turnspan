@@ -171,6 +171,17 @@ public enum Launch {
         "'" + text.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
     }
 
+    static func claudeSignInCommand(_ account: Account, binary: String) -> String? {
+        var environment = Commands.signInOverrides.flatMap { ["-u", $0] }.joined(separator: " ")
+        var preparation = ""
+        if let profile = Commands.profile(account) {
+            guard profile.hasPrefix("/") else { return nil }
+            environment += " CLAUDE_CONFIG_DIR=" + quote(profile)
+            preparation = "(umask 077; /bin/mkdir -p -- " + quote(profile) + ") && "
+        }
+        return preparation + "/usr/bin/env " + environment + " " + quote(binary) + " auth login --claudeai"
+    }
+
     @MainActor
     private static func terminal(_ account: Account, arguments: [String], path: String) async throws {
         let command = try ([Commands.binary(account)] + arguments).map(quote).joined(separator: " ")
@@ -180,10 +191,7 @@ public enum Launch {
         let script = dir.appending(path: "Turnspan.command")
         let dropped = Set(ProcessInfo.processInfo.environment.keys).subtracting(Commands.environment(account).keys)
         var content = "#!/bin/sh\n/bin/rm -f -- \"$0\"\n/bin/rmdir -- \(quote(dir.path))\n"
-        let unset = dropped.union(["CLAUDE_CONFIG_DIR", "OPENAI_API_KEY", "CODEX_API_KEY", "ANTHROPIC_API_KEY",
-                                   "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "GOOGLE_API_KEY",
-                                   "GEMINI_API_KEY", "META_API_KEY", "XAI_API_KEY", "GROK_API_KEY",
-                                   "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"])
+        let unset = dropped.union(Commands.signInOverrides)
         content += "unset \(unset.sorted().joined(separator: " "))\n"
         if let variable = account.provider.profileVariable, let profile = Commands.environment(account)[variable] {
             content += "export \(variable)=\(quote(profile))\n"

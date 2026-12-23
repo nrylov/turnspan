@@ -674,7 +674,7 @@ struct DashboardView: View {
             heading("Subscription headroom", "Track reset windows and see where the next task should run.")
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 155), spacing: 14), count: 3), spacing: 14) {
                 ForEach(model.deck.accounts) { account in
-                    AccountCard(account: account, deck: model.deck) { manual = account }
+                    AccountCard(account: account, deck: model.deck, manual: { manual = account }, setup: { editing = account })
                 }
             }
             VStack(alignment: .leading, spacing: 10) {
@@ -1136,6 +1136,7 @@ struct AccountCard: View {
     let account: Account
     let deck: Deck
     let manual: () -> Void
+    let setup: () -> Void
 
     var body: some View {
         let reading = deck.latest(account.id)
@@ -1194,6 +1195,9 @@ struct AccountCard: View {
             }
             if let issue {
                 Text(issue).font(.caption2).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
+                if account.enabled && account.provider == .claude && reading == nil {
+                    Button("Check Claude setup", action: setup).buttonStyle(.link).font(.caption)
+                }
             }
             Spacer(minLength: 0)
         }.padding(15).frame(minHeight: 167)
