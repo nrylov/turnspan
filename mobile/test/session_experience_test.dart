@@ -160,6 +160,10 @@ void main() {
     expect(find.text('Drafts'), findsOneWidget);
     expect(find.text('Saved'), findsOneWidget);
     expect(find.text('Fixture session'), findsOneWidget);
+    drafts.forSession(session).edit('');
+    await tester.pump();
+    expect(find.text('Drafts'), findsNothing);
+    expect(find.text('Fixture session'), findsOneWidget);
     await tester.tap(find.byTooltip('Filter sessions'));
     await tester.pumpAndSettle();
     expect(find.text('Apply filters'), findsOneWidget);

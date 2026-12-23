@@ -88,6 +88,7 @@ class _StudioHomeState extends State<StudioHome> {
       final previous = settings;
       if (previous?.fingerprint != value.fingerprint ||
           previous?.username != value.username) {
+        drafts.dispose();
         drafts = SessionDrafts();
       }
       settings = value;
@@ -123,6 +124,12 @@ class _StudioHomeState extends State<StudioHome> {
       MaterialPageRoute(builder: (_) => PairStudio(keys, existing: settings)),
     );
     if (value != null && mounted) use(value);
+  }
+
+  @override
+  void dispose() {
+    drafts.dispose();
+    super.dispose();
   }
 
   @override
@@ -231,6 +238,7 @@ class _StudioHomeState extends State<StudioHome> {
                         open: (session, account) async {
                           final connection = studio;
                           if (connection == null) return;
+                          FocusManager.instance.primaryFocus?.unfocus();
                           await Navigator.of(context).push<void>(
                             MaterialPageRoute(
                               builder: (_) => SessionPage(
@@ -254,7 +262,11 @@ class _StudioHomeState extends State<StudioHome> {
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: tab,
-        onDestinationSelected: (value) => setState(() => tab = value),
+        onDestinationSelected: (value) {
+          if (value == tab) return;
+          FocusManager.instance.primaryFocus?.unfocus();
+          setState(() => tab = value);
+        },
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.forum_outlined),

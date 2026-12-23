@@ -26,16 +26,27 @@ String activityTime(Object? raw, DateTime now) {
 
 enum FollowUpState { idle, sending, accepted, unconfirmed }
 
-class SessionDrafts {
+class SessionDrafts extends ChangeNotifier {
   final _drafts = <(String, String), SessionDraft>{};
 
   (String, String) _key(Json session) =>
       (session['accountID'] as String, session['reference'] as String);
 
-  SessionDraft forSession(Json session) =>
-      _drafts.putIfAbsent(_key(session), SessionDraft.new);
+  SessionDraft forSession(Json session) => _drafts.putIfAbsent(
+    _key(session),
+    () => SessionDraft()..addListener(notifyListeners),
+  );
 
   SessionDraft? lookup(Json session) => _drafts[_key(session)];
+
+  @override
+  void dispose() {
+    for (final draft in _drafts.values) {
+      draft.removeListener(notifyListeners);
+    }
+    _drafts.clear();
+    super.dispose();
+  }
 }
 
 class SessionDraft extends ChangeNotifier {

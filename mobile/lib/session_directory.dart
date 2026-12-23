@@ -126,7 +126,12 @@ class _SessionDirectoryState extends State<SessionDirectory> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.drafts,
+    builder: (context, _) => _directory(context),
+  );
+
+  Widget _directory(BuildContext context) {
     final accounts = {
       for (final item in jsonRows(widget.snapshot['accounts']))
         item['id'] as String: item,
@@ -216,12 +221,18 @@ class _SessionDirectoryState extends State<SessionDirectory> {
                 children: [
                   if (selectedAccount != null)
                     InputChip(
-                      label: Text(accounts[selectedAccount]!['name'] as String),
+                      label: Text(
+                        accounts[selectedAccount]!['name'] as String,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                       onDeleted: () => setState(() => accountID = null),
                     ),
                   if (selectedProject != null)
                     InputChip(
-                      label: Text(selectedProject),
+                      label: Text(
+                        selectedProject,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                       onDeleted: () => setState(() => project = null),
                     ),
                 ],
