@@ -32,6 +32,17 @@ extension Provider {
     }
 }
 
+private extension Handoff {
+    var sidebarID: String { id.uuidString }
+}
+
+private extension RecentSessionGroup {
+    var sidebarID: String {
+        let path = latest.directory
+        return path.isEmpty ? latest.id : "\(path.utf8.count):\(path)\(latest.title)"
+    }
+}
+
 @MainActor
 enum SessionPage {
     case muse(MuseConversation)
@@ -351,6 +362,7 @@ struct DashboardView: View {
     @State private var sessionSearch = ""
     @FocusState private var searchFocused: Bool
     @AppStorage("showSessionHistory") private var showSessionHistory = true
+    @AppStorage("sessionSidebarOrder") private var sidebarOrderData = Data()
     @State private var collapsedProviders: Set<Provider> = []
     @State private var expandedHistoryAccounts: Set<String> = []
     @State private var sessionAccount = ""
@@ -800,6 +812,9 @@ struct DashboardView: View {
         let accountsWithErrors = accounts.filter {
             $0.enabled && (sessionAccount.isEmpty || sessionAccount == $0.id) && issues[$0.id] != nil
         }
+        let providers = sidebarOrder.sorted(Provider.allCases, in: sidebarGroup("providers"), by: \.rawValue)
+            .filter { provider in accounts.contains { $0.provider == provider && byAccount[$0.id] != nil } }
+        let orderedBookmarks = sidebarOrder.sorted(bookmarks, in: sidebarGroup("bookmarks"), by: \.sidebarID)
         return VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
                 Text("Sessions").font(.subheadline.weight(.semibold))
@@ -828,14 +843,17 @@ struct DashboardView: View {
                             Label("Bookmarks and handoffs", systemImage: "bookmark")
                                 .font(.caption.weight(.semibold)).foregroundStyle(muted)
                                 .padding(.leading, 6).accessibilityAddTraits(.isHeader)
-                            ForEach(bookmarks) { session in sessionRow(session, recent: false) }
+                            ForEach(orderedBookmarks) { session in
+                                let item = reorderItem("bookmarks", id: session.sidebarID, siblings: orderedBookmarks.map(\.sidebarID))
+                                sessionRow(session, recent: false, reorder: item)
+                                    .modifier(SidebarReorderItem.Target(item: item))
+                            }
                         }
                     }
-                    ForEach(Provider.allCases, id: \.self) { provider in
+                    ForEach(providers, id: \.self) { provider in
                         let providerAccounts = accounts.filter { $0.provider == provider && byAccount[$0.id] != nil }
-                        if !providerAccounts.isEmpty {
-                            providerHistory(provider, accounts: providerAccounts, groups: byAccount)
-                        }
+                        let item = reorderItem("providers", id: provider.rawValue, siblings: providers.map(\.rawValue))
+                        providerHistory(provider, accounts: providerAccounts, groups: byAccount, reorder: item)
                     }
                     if recent.isEmpty && bookmarks.isEmpty {
                         Text(model.demo ? "Switch to live data to find your sessions."
@@ -864,8 +882,27 @@ struct DashboardView: View {
         }
     }
 
+    private var sidebarOrder: SidebarOrder {
+        (try? JSONDecoder().decode(SidebarOrder.self, from: sidebarOrderData)) ?? SidebarOrder()
+    }
+
+    private func sidebarGroup(_ group: String) -> String {
+        (model.remote.map { "host:" + $0.destination } ?? "local") + "/" + group
+    }
+
+    private func reorderItem(_ scope: String, id: String, siblings: [String]) -> SidebarReorderItem {
+        let group = sidebarGroup(scope)
+        return SidebarReorderItem(group: group, id: id, siblings: siblings) { source, target in
+            var order = sidebarOrder
+            if order.move(source, onto: target, in: group, visible: siblings),
+               let encoded = try? JSONEncoder().encode(order) {
+                sidebarOrderData = encoded
+            }
+        }
+    }
+
     private func providerHistory(_ provider: Provider, accounts: [Account],
-                                 groups: [String: [RecentSessionGroup]]) -> some View {
+                                 groups: [String: [RecentSessionGroup]], reorder: SidebarReorderItem) -> some View {
         let expanded = Binding(
             get: { !collapsedProviders.contains(provider) },
             set: { if $0 { collapsedProviders.remove(provider) } else { collapsedProviders.insert(provider) } }
@@ -874,18 +911,24 @@ struct DashboardView: View {
         return DisclosureGroup(isExpanded: expanded) {
             VStack(alignment: .leading, spacing: 8) {
                 ForEach(accounts) { account in
-                    let rows = groups[account.id] ?? []
+                    let scope = "sessions/" + account.id
+                    let rows = sidebarOrder.sorted(groups[account.id] ?? [], in: sidebarGroup(scope), by: \.sidebarID)
                     let expanded = expandedHistoryAccounts.contains(account.id)
                     let searching = !sessionSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    let visible = Array(rows.prefix(expanded || searching ? rows.count : 4))
+                    let siblings = visible.map(\.sidebarID)
                     VStack(alignment: .leading, spacing: 2) {
                         if hasMultipleAccounts {
                             Text(account.name).font(.caption2.weight(.semibold)).foregroundStyle(muted)
                                 .padding(.leading, 7).accessibilityAddTraits(.isHeader)
                         }
-                        ForEach(rows.prefix(expanded || searching ? rows.count : 4)) { group in
+                        ForEach(visible) { group in
+                            let item = reorderItem(scope, id: group.sidebarID, siblings: siblings)
                             groupedSessionRows(group) { recent in
-                                sessionRow(recentHandoff(recent, account: account), recent: true)
+                                sessionRow(recentHandoff(recent, account: account), recent: true,
+                                           reorder: recent.id == group.latest.id ? item : nil)
                             }
+                            .modifier(SidebarReorderItem.Target(item: item))
                         }
                         if !searching && rows.count > 4 {
                             Button(expanded ? "Show fewer" : "Show \(rows.count - 4) more") {
@@ -905,7 +948,10 @@ struct DashboardView: View {
             HStack(spacing: 6) {
                 Image(systemName: provider.icon).foregroundStyle(provider.tint)
                 Text(provider.name).foregroundStyle(.primary)
+                Spacer(minLength: 4)
+                reorder.grip
             }
+            .modifier(SidebarReorderItem.Target(item: reorder))
             .font(.caption.weight(.semibold))
             .accessibilityAddTraits(.isHeader)
         }
@@ -983,7 +1029,7 @@ struct DashboardView: View {
             && (term.isEmpty || title.localizedCaseInsensitiveContains(term) || directory.localizedCaseInsensitiveContains(term))
     }
 
-    private func sessionRow(_ session: Handoff, recent: Bool) -> some View {
+    private func sessionRow(_ session: Handoff, recent: Bool, reorder: SidebarReorderItem? = nil) -> some View {
         let folder = URL(fileURLWithPath: session.directory).lastPathComponent
         let projectName = project.isEmpty && !session.directory.isEmpty ? folder : nil
         let source = session.desktop ? "Desktop" : nil
@@ -1019,6 +1065,7 @@ struct DashboardView: View {
             .buttonStyle(WorkspaceRowButton(selected: selected))
             .help([session.title, session.account.name, session.directory, session.date.formatted()].filter { !$0.isEmpty }.joined(separator: " · "))
             .accessibilityHint(session.sessionID.isEmpty ? (session.desktop ? "Scan for the provider session" : "Add link or ID") : "Open in Turnspan")
+            if let reorder { reorder.grip }
             Menu {
                 Button("Handoff…") { beginCompose(from: session) }
                 if !session.sessionID.isEmpty {

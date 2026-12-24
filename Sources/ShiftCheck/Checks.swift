@@ -17,6 +17,7 @@ struct ShiftCoreTests {
         try await checks.testProjectSessionSearch()
         try checks.testLinkPreviewsAndMuseMessageReceipts()
         try checks.testMuseCLIMessageHistory()
+        try checks.testSidebarOrder()
         checks.testRecentSessionIdentityAndGrouping()
         try checks.testFlexibleAccountProfiles()
         try checks.testDesktopSessionMetadataAndWorkspaceHandoff()
@@ -38,7 +39,7 @@ struct ShiftCoreTests {
         try checks.testGitClaudeAttribution()
         try checks.testTaskRotationPreservesDependencies()
         checks.testSubscriptionLabels()
-        print("33 Turnspan checks passed.")
+        print("34 Turnspan checks passed.")
         let environment = ProcessInfo.processInfo.environment
         if let echo = environment["TURNSPAN_MUSE_ECHO_WRAPPER"] ?? environment["SHIFTDECK_MUSE_ECHO_WRAPPER"] {
             try await checks.testLiveMuseEcho(binary: echo)
@@ -1017,5 +1018,19 @@ struct ShiftCoreTests {
         equal(saved.map(\.text), ["My first prompt", "A follow-up typed mid-turn"])
         let merged = ActivityReader.parseMuse(try ActivityReader.tail(file), earlierPrompts: saved)
         equal(merged.messages.map(\.text), activity.messages.map(\.text))
+    }
+
+    func testSidebarOrder() throws {
+        var order = SidebarOrder()
+        let original = ["codex", "claude", "muse", "grok"]
+        let providers = "studio/providers"
+        equal(order.sorted(original, in: providers, by: \.self), original)
+        check(order.move("muse", onto: "codex", in: providers, visible: original))
+        check(order.move("grok", onto: "muse", in: providers, visible: ["muse", "grok"]))
+        check(!order.move("missing", onto: "muse", in: providers, visible: original))
+        let decoded = try JSONDecoder().decode(SidebarOrder.self, from: JSONEncoder().encode(order))
+        equal(decoded.sorted(original + ["antigravity"], in: providers, by: \.self),
+              ["grok", "codex", "claude", "muse", "antigravity"])
+        equal(decoded.sorted(original, in: "local/providers", by: \.self), original)
     }
 }

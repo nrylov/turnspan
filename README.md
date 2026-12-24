@@ -122,6 +122,8 @@ Turnspan reads the available quota windows and tracks percentage points consumed
 
 Open **Workspace** in live mode to browse recent sessions in the left sidebar. Sessions are grouped by provider and account. Search or filter by project or account, and use the toolbar's sidebar button to hide or restore session history. It stays available while you draft or work in a conversation. Repeated titles from the same account and project show the most recent session first. Expand **Earlier sessions** to reach the other conversations. The regular refresh updates the local inventory alongside usage. **Scan now** refreshes the inventory by itself, as does `turnspan sessions --scan`.
 
+Drag the grip beside a provider heading, recent conversation, or bookmark to change its sidebar order. Recent conversations move within their account. The grip’s menu also offers **Move Up** and **Move Down**. Turnspan remembers the order for the selected Mac.
+
 Click a folder under **Projects** to look through each enabled provider’s history on the selected Mac. Turnspan includes sessions from subfolders and from linked Git worktrees when the selected folder is a checkout root. Results keep their original account and working directory. The Sessions refresh button reruns the project search, and **Provider scan details** shows accounts it could not check. Use `turnspan sessions --project /path/to/project` from the terminal.
 
 - Codex lists recent threads scoped to the machine running Turnspan. On the Studio, this includes threads opened from a MacBook through Remote Control. Save a full desktop link when you want to preserve the remote-host address. Turnspan matches that bookmark to the local thread by ID.
