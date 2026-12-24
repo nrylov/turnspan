@@ -77,6 +77,7 @@ final class Dashboard: ObservableObject {
     @Published var notice: String?
     @Published var connectionIssue: String?
     @Published var sessionPage: SessionPage?
+    @Published private(set) var accountTogglesInFlight: Set<String> = []
     private var museConversations: [String: MuseConversation] = [:]
     private var providerSessions: [String: SessionControls] = [:]
     var drafts: [ComposeDraft.Key: ComposeDraft] = [:]
@@ -117,6 +118,25 @@ final class Dashboard: ObservableObject {
         Task {
             do { try await write(change) }
             catch { problem = error.localizedDescription }
+        }
+    }
+
+    func setAccountEnabled(_ enabled: Bool, id: String) {
+        guard accountTogglesInFlight.insert(id).inserted else { return }
+        Task {
+            defer { accountTogglesInFlight.remove(id) }
+            do {
+                try await write { deck in
+                    guard let index = deck.accounts.firstIndex(where: { $0.id == id }) else {
+                        throw DeckError("This account is no longer on the selected Mac.")
+                    }
+                    guard deck.accounts[index].enabled != enabled else { return }
+                    deck.accounts[index].enabled = enabled
+                    if enabled { deck.lastRefresh = nil }
+                }
+            } catch {
+                problem = error.localizedDescription
+            }
         }
     }
 
@@ -715,7 +735,9 @@ struct DashboardView: View {
             heading("Subscription headroom", "Track reset windows and see where the next task should run.")
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 155), spacing: 14), count: 3), spacing: 14) {
                 ForEach(model.deck.accounts) { account in
-                    AccountCard(account: account, deck: model.deck, manual: { manual = account }, setup: { editing = account })
+                    AccountCard(account: account, deck: model.deck, enabled: accountEnabled(account),
+                                updating: model.accountTogglesInFlight.contains(account.id),
+                                manual: { manual = account }, setup: { editing = account })
                 }
             }
             VStack(alignment: .leading, spacing: 10) {
@@ -1141,17 +1163,21 @@ struct DashboardView: View {
                     Text("Stop at \(account.ceiling)%").monospacedDigit().foregroundStyle(muted)
                     Button("Enter usage") { manual = account }
                     Button("Edit") { editing = account }
-                    Toggle("Enable \(account.name)", isOn: Binding(get: { account.enabled }, set: { enabled in
-                        model.save { deck in
-                            if let i = deck.accounts.firstIndex(where: { $0.id == account.id }) { deck.accounts[i].enabled = enabled }
-                        }
-                    })).labelsHidden().toggleStyle(.switch).tint(mint)
+                    Toggle("Enable \(account.name)", isOn: accountEnabled(account))
+                        .labelsHidden().toggleStyle(.switch).tint(mint)
+                        .disabled(model.accountTogglesInFlight.contains(account.id))
                 }.padding(14).background(panel, in: RoundedRectangle(cornerRadius: 12))
             }
             Stepper("Refresh interval · \(model.deck.interval) minutes", value: Binding(get: { model.deck.interval }, set: { value in
                 model.save { $0.interval = value }
             }), in: 15...720, step: 15).frame(maxWidth: 365)
         }
+    }
+
+    private func accountEnabled(_ account: Account) -> Binding<Bool> {
+        Binding(get: {
+            model.deck.accounts.first(where: { $0.id == account.id })?.enabled ?? false
+        }, set: { model.setAccountEnabled($0, id: account.id) })
     }
 
     var routing: some View {
@@ -1240,6 +1266,8 @@ struct ProviderGlyph: View {
 struct AccountCard: View {
     let account: Account
     let deck: Deck
+    @Binding var enabled: Bool
+    let updating: Bool
     let manual: () -> Void
     let setup: () -> Void
 
@@ -1298,13 +1326,22 @@ struct AccountCard: View {
             } else {
                 Text("Awaiting usage").font(.system(size: 19, weight: .semibold)).padding(.top, 6)
             }
-            if let issue {
+            if account.enabled, let issue {
                 Text(issue).font(.caption2).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
-                if account.enabled && account.provider == .claude && reading == nil {
+                if account.provider == .claude && reading == nil {
                     Button("Check Claude setup", action: setup).buttonStyle(.link).font(.caption)
                 }
             }
             Spacer(minLength: 0)
+            Divider().overlay(rule)
+            Toggle("Use account", isOn: $enabled)
+                .font(.caption)
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                .tint(mint)
+                .disabled(updating)
+                .help("Include \(account.name) in usage checks and routing on this host")
+                .accessibilityLabel("Enable \(account.name)")
         }.padding(15).frame(minHeight: 167)
             .background(panel, in: RoundedRectangle(cornerRadius: 12))
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(rule))
