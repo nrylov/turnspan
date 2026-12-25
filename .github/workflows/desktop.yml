@@ -38,7 +38,7 @@ jobs:
       - if: matrix.platform == 'linux'
         run: |
           bundle=build/linux/x64/release/bundle
-          ! ldd "$bundle/turnspan" | grep 'not found'
+          if ldd "$bundle/turnspan" | grep 'not found'; then exit 1; fi
           set +e
           xvfb-run -a timeout 12s "$bundle/turnspan"
           status=$?
