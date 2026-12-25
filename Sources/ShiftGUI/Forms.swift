@@ -477,11 +477,12 @@ struct Compose: View {
         let inTurnspan = inTurnspan
         let desktop = desktop
         let clipboard = usesClipboard
-        let command = SessionCommand.list(for: account.provider, conversation: draft.conversation).first {
-            prompt.split(whereSeparator: \.isWhitespace).first?.lowercased() == $0.name
-        }
-        let prompt = command?.prompt ?? prompt
-        let outgoingPrompt = command?.prompt ?? outgoingPrompt
+        let rawPrompt = self.prompt
+        let commandWord = rawPrompt.split(whereSeparator: \.isWhitespace).first?.lowercased()
+        let command = SessionCommand.list(for: account.provider, conversation: draft.conversation)
+            .first { commandWord == $0.name }
+        let prompt = command?.prompt ?? rawPrompt
+        let outgoingPrompt = command?.prompt ?? self.outgoingPrompt
         let hasPrompt = hasPrompt
         let title = draft.title
         let task = draft.task
