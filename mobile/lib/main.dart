@@ -416,25 +416,22 @@ class _PairStudioState extends State<PairStudio> {
       final fingerprint = MobilePairingOffer.fingerprintSuffix(
         await widget.keys.identity(),
       );
-      await bridge.requestPairing(offer);
+      var approved = await bridge.requestPairing(offer);
       if (!current()) return;
       setState(() => pendingFingerprint = fingerprint);
-      while (current() && DateTime.now().isBefore(offer.expires)) {
-        var connected = false;
-        try {
-          await bridge.snapshot();
-          connected = true;
-        } on StudioException {
-          // Until the Mac approves, the phone's permanent key cannot authenticate.
+      while (current() && !approved && DateTime.now().isBefore(offer.expires)) {
+        await Future<void>.delayed(const Duration(seconds: 3));
+        if (!current() || !DateTime.now().isBefore(offer.expires)) break;
+        approved = await bridge.requestPairing(offer);
+      }
+      if (approved && current()) {
+        await bridge.snapshot();
+        if (!current()) return;
+        await widget.keys.save(offer.settings);
+        if (mounted && attempt == pairingAttempt) {
+          Navigator.pop(context, offer.settings);
         }
-        if (connected && current()) {
-          await widget.keys.save(offer.settings);
-          if (mounted && attempt == pairingAttempt) {
-            Navigator.pop(context, offer.settings);
-          }
-          return;
-        }
-        await Future<void>.delayed(const Duration(seconds: 2));
+        return;
       }
       if (current()) {
         throw const StudioException(

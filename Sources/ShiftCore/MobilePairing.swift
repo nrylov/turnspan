@@ -19,6 +19,7 @@ struct MobilePairing {
         let expires: Date
         let helper: String
         var phoneKey: String?
+        var approved: Bool?
     }
 
     let store: Store
@@ -82,30 +83,34 @@ struct MobilePairing {
         }
     }
 
-    func request(_ id: UUID, key: String) throws {
+    @discardableResult
+    func request(_ id: UUID, key: String) throws -> Bool {
         guard Self.validKey(key) else { throw DeckError("The phone sent an invalid public key.") }
-        try locked {
+        return try locked {
             var pending = try active(id)
             guard pending.phoneKey == nil || pending.phoneKey == key else {
                 throw DeckError("This code already has a pairing request. Generate a new code on the Mac.")
             }
-            pending.phoneKey = key
-            try JSONEncoder().encode(pending).write(to: file, options: .atomic)
+            if pending.phoneKey == nil {
+                pending.phoneKey = key
+                try JSONEncoder().encode(pending).write(to: file, options: .atomic)
+            }
+            return pending.approved == true
         }
     }
 
     func approve(_ id: UUID) throws {
         try locked {
-            let pending = try active(id)
+            var pending = try active(id)
             guard let key = pending.phoneKey else { throw DeckError("Scan the code on the phone first.") }
             try updateKeys { lines in
-                lines.removeAll(where: Self.invitationLine)
                 if !lines.contains(where: { Self.managedPhoneLine($0) && $0.hasSuffix(" ssh-ed25519 \(key) turnspan-paired-phone") }) {
                     lines.append(Self.keyLine(helper: pending.helper, arguments: "mobile-host",
                                               publicKey: key, comment: "turnspan-paired-phone"))
                 }
             }
-            try? FileManager.default.removeItem(at: file)
+            pending.approved = true
+            try JSONEncoder().encode(pending).write(to: file, options: .atomic)
         }
     }
 
@@ -217,8 +222,8 @@ struct MobilePairing {
             guard let payload = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
                   payload["version"] as? Int == 1, payload["action"] as? String == "pair",
                   let key = payload["publicKey"] as? String else { throw DeckError("Invalid pairing request.") }
-            try Self(store: Store()).request(id, key: key)
-            response = ["value": Data("true".utf8).base64EncodedString()]
+            let approved = try Self(store: Store()).request(id, key: key)
+            response = ["value": try JSONEncoder().encode(approved).base64EncodedString()]
         } catch { response = ["error": error.localizedDescription] }
         try FileHandle.standardOutput.write(contentsOf: JSONEncoder().encode(response))
     }

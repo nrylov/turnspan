@@ -145,16 +145,17 @@ class SSHStudio implements StudioConnection {
   final StudioSettings settings;
   final PairingStore keys;
 
-  Future<void> requestPairing(MobilePairingOffer offer) async {
+  Future<bool> requestPairing(MobilePairingOffer offer) async {
     final accepted = await _request({
       'action': 'pair',
       'publicKey': MobilePairingOffer.publicKey(await keys.identity()),
     }, invitation: offer.identity);
-    if (accepted != true) {
+    if (accepted is! bool) {
       throw const StudioException(
         'The Mac did not accept the pairing request.',
       );
     }
+    return accepted;
   }
 
   @override

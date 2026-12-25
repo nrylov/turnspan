@@ -49,20 +49,14 @@ void main() {
     final invitation = await PairingStore().identity();
     FlutterSecureStorage.setMockInitialValues({});
     final phone = await PairingStore().identity();
-    final code =
-        'turnspan-pair-v1:' +
-        base64Encode(
-          utf8.encode(
-            jsonEncode({
-              'host': 'studio.example.ts.net',
-              'username': 'macuser',
-              'fingerprint': fingerprint,
-              'identity': invitation.toPem(),
-              'expires': 1800000000,
-            }),
-          ),
-        );
-
+    final payload = jsonEncode({
+      'host': 'studio.example.ts.net',
+      'username': 'macuser',
+      'fingerprint': fingerprint,
+      'identity': invitation.toPem(),
+      'expires': 1800000000,
+    });
+    final code = 'turnspan-pair-v1:${base64Encode(utf8.encode(payload))}';
     final offer = MobilePairingOffer.parse(code);
     expect(offer.settings.host, 'studio.example.ts.net');
     expect(offer.settings.fingerprint, fingerprint);
