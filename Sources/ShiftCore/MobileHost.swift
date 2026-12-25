@@ -143,7 +143,7 @@ public enum MobileHost {
                     guard command.kind == .compact, text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == command.name else {
                         throw DeckError("Run \(command.name) in the provider’s own interface.")
                     }
-                    try await Task.detached { try SessionCommand.compact(entry.item) }.value
+                    try await SessionCommand.compact(entry.item)
                 } else {
                     let message = SessionCommand.resolve(text, session: entry.item)?.prompt ?? text
                     if Conversation.usesACP(entry.item) { try await Conversation.replyACP(entry.item, text: message) }

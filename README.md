@@ -40,7 +40,7 @@ Prompts, provider commands, and updates to the dashboard run on the selected hos
 
 On macOS, choose **New session → Conversation**. In the companion app, choose **New conversation** in the Sessions toolbar. Conversation mode starts the selected native agent on the Mac in its own workspace. It uses that account’s existing sign-in and history follows the provider session. Repositories are selected in **Coding** mode.
 
-Use the command button or type `/` in a composer to see suggestions for the provider and session mode. Prompt shortcuts insert text for you to review. Codex `/compact` runs from Turnspan on a connected thread. Commands marked **Copy for provider** run in the provider’s interface. The lists are a curated starting point. Use the native help menu for commands and skills specific to your installation.
+Use the command button or type `/` in a composer to see suggestions for the provider and session mode. Prompt shortcuts insert text for you to review. `/compact` runs in Turnspan on a connected Codex thread or a shared Muse session. Commands marked **Copy for provider** run in the provider’s interface. The lists are a curated starting point. Use the native help menu for commands and skills specific to your installation.
 
 
 ## Compare subscriptions with Analytics

@@ -287,6 +287,7 @@ struct MuseSessionView: View {
                         canAttachImages: true, running: conversation.turnID != nil, submitting: conversation.working,
                         queueLabel: "Queue", stop: { Task { await conversation.interrupt() } },
                         steer: { Task { await conversation.send(steer: true) } },
+                        compact: { Task { await conversation.compact() } },
                         send: { Task { await conversation.send() } })
                         .disabled(conversation.updatingSession || !conversation.canDrive)
                 }

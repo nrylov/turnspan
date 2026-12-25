@@ -144,6 +144,15 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
     final command = commands.where((item) => item['name'] == word).firstOrNull;
     if (command != null) {
       if (command['kind'] != 'prompt') {
+        if (command['kind'] == 'compact' &&
+            commandQuery(draft.text.trim()) != word) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('Use /compact by itself in Turnspan.'),
+            ),
+          );
+          return;
+        }
         await selectCommand(command);
         return;
       }

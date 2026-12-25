@@ -33,7 +33,7 @@ public struct SessionCommand: Codable, Equatable, Identifiable, Sendable {
                       Self("context", "Inspect context usage")] + (conversation ? [] : [Self("permissions", "Manage tool permissions")])
         case .muse:
             native = [Self("help", "Show the installed command list"), Self("model", "Choose a model"),
-                      Self("compact", "Reduce conversation context"), Self("usage", "Inspect usage")] +
+                      Self("compact", "Reduce conversation context", .compact), Self("usage", "Inspect usage")] +
                 (conversation ? [] : [Self("tasks", "Show background tasks")])
         case .antigravity:
             native = [Self("help", "Show the installed command list"), Self("model", "Choose a model"),
@@ -57,11 +57,32 @@ public struct SessionCommand: Codable, Equatable, Identifiable, Sendable {
         return list(for: session.account.provider, conversation: session.isConversation == true).first { $0.name == word }
     }
 
-    static func compact(_ session: Handoff) throws {
-        guard session.account.provider == .codex, let id = ActivityReader.identifier(session.sessionID) else {
-            throw DeckError("Open a Codex thread before compacting it.")
+    static func compact(_ session: Handoff) async throws {
+        guard let id = ActivityReader.identifier(session.sessionID),
+              [.codex, .muse].contains(session.account.provider) else {
+            throw DeckError("Open a Codex or Muse session before compacting it.")
         }
-        _ = try Commands.rpc(session.account, arguments: ["app-server", "proxy"], method: "thread/compact/start",
-                             params: ["threadId": id])
+        if session.account.provider == .muse {
+            try await compactMuse(session.account, id: id)
+        } else {
+            _ = try await Task.detached {
+                try Commands.rpc(session.account, arguments: ["app-server", "proxy"], method: "thread/compact/start",
+                                 params: ["threadId": id])
+            }.value
+        }
+    }
+
+    @MainActor
+    private static func compactMuse(_ account: Account, id: String) async throws {
+        guard try await Task.detached(operation: { try MuseClient.attachability(account, sessionID: id) }).value == true else {
+            throw DeckError("Open this Muse session in its shared runtime before compacting it.")
+        }
+        let client = try MuseClient(account: account, sessionID: id)
+        defer { client.close() }
+        _ = try await client.initialize()
+        let result = try await client.request("session/compact", ["sessionId": id, "commandId": MuseClient.newID()])
+        guard ["accepted", "noop"].contains(result["status"] as? String ?? "") else {
+            throw DeckError("Muse didn’t accept the compact request.")
+        }
     }
 }
