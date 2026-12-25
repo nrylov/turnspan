@@ -1,11 +1,58 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:crypto/crypto.dart';
 import 'package:dartssh2/dartssh2.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:pinenacl/ed25519.dart';
 
 typedef Json = Map<String, dynamic>;
+
+class MobilePairingOffer {
+  const MobilePairingOffer(this.settings, this.identity, this.expires);
+
+  final StudioSettings settings;
+  final SSHKeyPair identity;
+  final DateTime expires;
+
+  static MobilePairingOffer parse(String code) {
+    const prefix = 'turnspan-pair-v1:';
+    try {
+      if (!code.startsWith(prefix) || code.length > 4096) {
+        throw const FormatException();
+      }
+      final data = jsonDecode(
+        utf8.decode(base64Decode(code.substring(prefix.length))),
+      ) as Json;
+      final settings = StudioSettings.parse(
+        data['host'] as String,
+        data['username'] as String,
+        data['fingerprint'] as String,
+      );
+      final identity = SSHKeyPair.fromPem(data['identity'] as String).single;
+      if (identity is! OpenSSHEd25519KeyPair) throw const FormatException();
+      return MobilePairingOffer(
+        settings,
+        identity,
+        DateTime.fromMillisecondsSinceEpoch((data['expires'] as int) * 1000),
+      );
+    } catch (_) {
+      throw const FormatException(
+        'Scan the pairing code shown in Turnspan on your Mac.',
+      );
+    }
+  }
+
+  static String publicKey(SSHKeyPair key) =>
+      base64Encode(key.toPublicKey().encode());
+
+  static String fingerprintSuffix(SSHKeyPair key) {
+    final fingerprint = base64Encode(
+      sha256.convert(key.toPublicKey().encode()).bytes,
+    ).replaceAll('=', '');
+    return fingerprint.substring(fingerprint.length - 8);
+  }
+}
 
 class StudioSettings {
   const StudioSettings(this.host, this.username, this.fingerprint);
@@ -98,6 +145,18 @@ class SSHStudio implements StudioConnection {
   final StudioSettings settings;
   final PairingStore keys;
 
+  Future<void> requestPairing(MobilePairingOffer offer) async {
+    final accepted = await _request({
+      'action': 'pair',
+      'publicKey': MobilePairingOffer.publicKey(await keys.identity()),
+    }, invitation: offer.identity);
+    if (accepted != true) {
+      throw const StudioException(
+        'The Mac did not accept the pairing request.',
+      );
+    }
+  }
+
   @override
   Future<Json> snapshot({bool scan = false}) async =>
       await _request({'action': scan ? 'scan' : 'snapshot'}) as Json;
@@ -123,9 +182,9 @@ class SSHStudio implements StudioConnection {
     'reference': session['reference'],
   };
 
-  Future<Object?> _request(Json request) async {
+  Future<Object?> _request(Json request, {SSHKeyPair? invitation}) async {
     const connectTimeout = Duration(seconds: 8);
-    final identity = await keys.identity();
+    final identity = invitation ?? await keys.identity();
     final SSHSocket socket;
     try {
       socket = await SSHSocket.connect(
@@ -170,6 +229,8 @@ class SSHStudio implements StudioConnection {
         );
       }
       final message = switch (request['action']) {
+        'pair' when verified =>
+          'The invitation is unavailable. Show a new pairing code on the Mac.',
         'reply' =>
           'Delivery was not confirmed. Check the conversation before retrying.',
         _ when verified => 'The Mac did not respond. Check that the phone’s key is authorized for Turnspan.',

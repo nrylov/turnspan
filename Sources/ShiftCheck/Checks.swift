@@ -13,6 +13,7 @@ struct ShiftCoreTests {
         try checks.testUsagePayloadsAndDeepLinkValidation()
         try checks.testStoreKeepsBookmarksAndManualUpdates()
         try await checks.testMobileHostScope()
+        try checks.testMobilePairingApproval()
         try checks.testAddedProjectsStaySeparateFromHistory()
         try await checks.testProjectSessionSearch()
         try checks.testLinkPreviewsAndMuseMessageReceipts()
@@ -39,7 +40,7 @@ struct ShiftCoreTests {
         try checks.testGitClaudeAttribution()
         try checks.testTaskRotationPreservesDependencies()
         checks.testSubscriptionLabels()
-        print("34 Turnspan checks passed.")
+        print("35 Turnspan checks passed.")
         let environment = ProcessInfo.processInfo.environment
         if let echo = environment["TURNSPAN_MUSE_ECHO_WRAPPER"] ?? environment["SHIFTDECK_MUSE_ECHO_WRAPPER"] {
             try await checks.testLiveMuseEcho(binary: echo)
@@ -58,6 +59,44 @@ struct ShiftCoreTests {
     func unwrap<T>(_ value: T?) throws -> T {
         guard let value else { throw DeckError("Unexpected nil in check.") }
         return value
+    }
+
+    func testMobilePairingApproval() throws {
+        let home = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let store = Store(directory: home.appending(path: "state"))
+        let pairing = MobilePairing(store: store, home: home)
+        let ssh = home.appending(path: ".ssh")
+        let keys = ssh.appending(path: "authorized_keys")
+        try FileManager.default.createDirectory(at: ssh, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: store.directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+
+        let id = UUID()
+        let pending = MobilePairing.Pending(id: id, expires: .now.addingTimeInterval(60), helper: "/Applications/Turnspan.app/Contents/Helpers/turnspan")
+        let existing = "# another key"
+        let invite = "restrict,expiry-time=\"future\",command=\"example\" ssh-ed25519 stub turnspan-pair-" + id.uuidString
+        let original = [existing, invite, ""].joined(separator: "\n")
+        try original.write(to: keys, atomically: true, encoding: .utf8)
+        let state = store.directory.appending(path: "mobile-pairing.json")
+        try JSONEncoder().encode(pending).write(to: state)
+        let header = [UInt8](arrayLiteral: 0, 0, 0, 11) + Array("ssh-ed25519".utf8) + [0, 0, 0, 32]
+        let key = Data(header + Array(repeating: 1, count: 32)).base64EncodedString()
+        let other = Data(header + Array(repeating: 2, count: 32)).base64EncodedString()
+        check((try? pairing.approve(id)) == nil)
+        check((try? pairing.request(id, key: key + "\n")) == nil)
+        try pairing.request(id, key: key)
+        check((try? pairing.request(id, key: other)) == nil)
+        let status = try pairing.status(id)
+        check(status.fingerprint?.hasPrefix("SHA256:") == true)
+        let before = try String(contentsOf: keys, encoding: .utf8)
+        equal(before, original)
+        try pairing.approve(id)
+        let after = try String(contentsOf: keys, encoding: .utf8).split(separator: "\n")
+        equal(after.count, 2)
+        equal(String(after[0]), existing)
+        check(after[1].hasPrefix("restrict,command=\""))
+        check(after[1].hasSuffix(" mobile-host\" ssh-ed25519 " + key + " turnspan-paired-phone"))
+        check((try? pairing.request(id, key: key)) == nil)
     }
 
     func testContinuationStaysOnCurrentAccountUntilItsCutoff() {

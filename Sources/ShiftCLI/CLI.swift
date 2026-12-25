@@ -54,6 +54,9 @@ struct CLI {
         switch arguments.first {
         case "--help", "-h", "help": print(help)
         case "mobile-host": try await MobileHost.serve()
+        case "pair-host":
+            guard arguments.count == 2 else { throw DeckError("Invalid pairing invitation.") }
+            try MobilePairingCommand.serve(arguments[1])
         case HostCommand.request.rawValue: try await HostAccess.serveRequest()
         case HostCommand.provider.rawValue: try HostAccess.serveProvider()
         case "status":

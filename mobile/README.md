@@ -4,9 +4,20 @@ The Android preview connects to an existing Turnspan installation on your Mac ov
 
 Search sessions by title, project, or account, or use the filters beside search. Saved sessions and conversations with unsent drafts appear at the top. Drafts stay available while Turnspan is running, including when you leave a conversation. If delivery was unconfirmed, check the conversation before retrying.
 
-## Pair an Android phone
+## Pair a phone
 
-1. Install the Android preview APK and connect the phone and the Mac to the same Tailscale network. Enable macOS **Remote Login** for your Mac account. Use the Mac’s regular OpenSSH service over the tailnet.
+1. Connect the Mac and phone to the same Tailscale network. On the Mac, enable **System Settings → General → Sharing → Remote Login** and allow your Mac user.
+2. In Turnspan 0.23 or later, click the phone icon in the toolbar and choose **Show pairing code**. Turnspan fills in the Mac’s Tailscale address when it can detect it.
+3. In Turnspan Mobile 0.3 or later, tap **Pair a Mac → Scan pairing code** and scan the code shown on the Mac.
+4. Check that the fingerprint ending matches on both devices, then click **Approve phone** on the Mac. The phone connects automatically.
+
+The code expires after five minutes. To revoke a paired phone, remove its matching `turnspan-paired-phone` public key from the Mac user’s `~/.ssh/authorized_keys`.
+
+### Manual setup
+
+Use **Manual setup** on the phone if you cannot scan the code or are using an older Mac build.
+
+1. Ensure Remote Login is enabled and reachable over Tailscale.
 2. Install a mobile-capable Turnspan helper at `~/.local/bin/turnspan` on the Mac. The helper in Turnspan 0.17 or newer includes the `mobile-host` command.
 3. On the Mac, run `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`. In **Pair a Mac**, enter the Mac’s Tailscale DNS name or IPv4 address, its local username, and the fingerprint displayed by that command.
 4. Tap **Copy restricted public key** and append the complete line to the Mac user’s `~/.ssh/authorized_keys`. Keep its `restrict,command="…"` options. Keep entries for your other devices in place.

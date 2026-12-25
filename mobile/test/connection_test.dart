@@ -44,6 +44,46 @@ void main() {
     },
   );
 
+  test('a QR invitation is separate from the phone’s permanent key', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final invitation = await PairingStore().identity();
+    FlutterSecureStorage.setMockInitialValues({});
+    final phone = await PairingStore().identity();
+    final code =
+        'turnspan-pair-v1:' +
+        base64Encode(
+          utf8.encode(
+            jsonEncode({
+              'host': 'studio.example.ts.net',
+              'username': 'macuser',
+              'fingerprint': fingerprint,
+              'identity': invitation.toPem(),
+              'expires': 1800000000,
+            }),
+          ),
+        );
+
+    final offer = MobilePairingOffer.parse(code);
+    expect(offer.settings.host, 'studio.example.ts.net');
+    expect(offer.settings.fingerprint, fingerprint);
+    expect(offer.expires.millisecondsSinceEpoch, 1800000000000);
+    expect(
+      MobilePairingOffer.publicKey(offer.identity) ==
+          MobilePairingOffer.publicKey(invitation),
+      isTrue,
+    );
+    expect(
+      MobilePairingOffer.publicKey(offer.identity) ==
+          MobilePairingOffer.publicKey(phone),
+      isFalse,
+    );
+    expect(MobilePairingOffer.fingerprintSuffix(phone), hasLength(8));
+    expect(
+      () => MobilePairingOffer.parse('turnspan-pair-v1:invalid'),
+      throwsFormatException,
+    );
+  });
+
   test('decodes host responses and surfaces a denied request', () {
     final result = Uint8List.fromList(
       utf8.encode(

@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSCameraUsageDescription</key>
+	<string>Scan a pairing code shown by Turnspan on your Mac.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Turnspan connects to your Mac to show and reply to coding sessions.</string>
 	<key>CADisableMinimumFrameDurationOnPhone</key>

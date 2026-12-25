@@ -131,6 +131,10 @@ public struct HostFolder: Codable, Sendable {
 
 public enum HostOperation: Codable, Sendable {
     case snapshot
+    case mobilePairInvite(String)
+    case mobilePairStatus(UUID)
+    case mobilePairApprove(UUID)
+    case mobilePairCancel(UUID)
     case refresh(force: Bool)
     case scan
     case projectSessions(String)
@@ -232,6 +236,10 @@ public struct HostAccess: Sendable {
         let encoder = JSONEncoder()
         switch operation {
         case .snapshot: return try encoder.encode(HostSnapshot(store.read()))
+        case .mobilePairInvite(let host): return try encoder.encode(MobilePairing(store: store).invite(host: host))
+        case .mobilePairStatus(let id): return try encoder.encode(MobilePairing(store: store).status(id))
+        case .mobilePairApprove(let id): try MobilePairing(store: store).approve(id)
+        case .mobilePairCancel(let id): try MobilePairing(store: store).cancel(id)
         case .refresh(let force): return try await encoder.encode(HostSnapshot(store.refresh(force: force)))
         case .scan: return try await encoder.encode(HostSnapshot(store.refreshSessions()))
         case .projectSessions(let path):

@@ -375,6 +375,7 @@ struct DashboardView: View {
     @State private var page: Page = .sessions
     @State private var activeDraft: ComposeDraft?
     @State private var bookmark = false
+    @State private var pairingPhone = false
     @State private var editing: Account?
     @State private var manual: Account?
     @State private var reference: Handoff?
@@ -439,6 +440,7 @@ struct DashboardView: View {
             if value == .sessions && project.isEmpty { Task { await model.scan() } }
         }
         .sheet(isPresented: $bookmark) { BookmarkForm(model: model) }
+        .sheet(isPresented: $pairingPhone) { MobilePairingView(host: model.host, hostName: model.hostName) }
         .sheet(item: $editing) { AccountForm(model: model, account: $0) }
         .sheet(item: $manual) { ReadingForm(model: model, account: $0) }
         .sheet(item: $reference) { SessionReferenceForm(model: model, session: $0) }
@@ -716,6 +718,8 @@ struct DashboardView: View {
                 Label(model.remote == nil ? "This Mac" : model.hostName,
                       systemImage: model.remote == nil ? "desktopcomputer" : "network")
             }.help("Choose the Mac that runs your sessions")
+            Button { pairingPhone = true } label: { Image(systemName: "iphone") }
+                .help("Pair a phone").accessibilityLabel("Pair a phone").disabled(model.demo)
             Button {
                 Task { await model.refresh() }
             } label: {

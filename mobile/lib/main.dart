@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
+import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'connection.dart';
 import 'session_data.dart';
@@ -364,7 +365,9 @@ class _PairStudioState extends State<PairStudio> {
   late final pin = TextEditingController(text: widget.existing?.fingerprint);
   late final authorization = widget.keys.authorization();
   bool connecting = false;
+  String? pendingFingerprint;
   String? error;
+  int pairingAttempt = 0;
 
   @override
   void dispose() {
@@ -391,6 +394,65 @@ class _PairStudioState extends State<PairStudio> {
     }
   }
 
+  Future<void> scan() async {
+    final code = await Navigator.of(
+      context,
+    ).push<String>(MaterialPageRoute(builder: (_) => const PairingScanner()));
+    if (code == null || !mounted) return;
+    final attempt = ++pairingAttempt;
+    bool current() => mounted && attempt == pairingAttempt;
+    setState(() {
+      connecting = true;
+      error = null;
+    });
+    try {
+      final offer = MobilePairingOffer.parse(code);
+      if (DateTime.now().isAfter(offer.expires)) {
+        throw const StudioException(
+          'This code expired. Show a new code on your Mac.',
+        );
+      }
+      final bridge = SSHStudio(offer.settings, widget.keys);
+      final fingerprint = MobilePairingOffer.fingerprintSuffix(
+        await widget.keys.identity(),
+      );
+      await bridge.requestPairing(offer);
+      if (!current()) return;
+      setState(() => pendingFingerprint = fingerprint);
+      while (current() && DateTime.now().isBefore(offer.expires)) {
+        var connected = false;
+        try {
+          await bridge.snapshot();
+          connected = true;
+        } on StudioException {
+          // Until the Mac approves, the phone's permanent key cannot authenticate.
+        }
+        if (connected && current()) {
+          await widget.keys.save(offer.settings);
+          if (mounted && attempt == pairingAttempt) {
+            Navigator.pop(context, offer.settings);
+          }
+          return;
+        }
+        await Future<void>.delayed(const Duration(seconds: 2));
+      }
+      if (current()) {
+        throw const StudioException(
+          'Pairing timed out. Show a new code on your Mac and try again.',
+        );
+      }
+    } catch (issue) {
+      if (current()) setState(() => error = issue.toString());
+    } finally {
+      if (current()) {
+        setState(() {
+          connecting = false;
+          pendingFingerprint = null;
+        });
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('Pair a Mac')),
@@ -399,65 +461,37 @@ class _PairStudioState extends State<PairStudio> {
         padding: const EdgeInsets.all(20),
         children: [
           Text(
-            'Studio connection',
+            'Connect to your Mac',
             style: Theme.of(context).textTheme.headlineSmall,
           ),
           const SizedBox(height: 8),
           const Text(
-            'Use your Mac’s Tailscale address and macOS Remote Login. Pairing keeps provider sign-ins on the Mac.',
+            'In Turnspan on your Mac, click Pair a phone in the toolbar. Use the same Tailscale network on both devices.',
           ),
           const SizedBox(height: 18),
-          for (final field in [
-            (host, 'Tailscale name or IP'),
-            (user, 'Mac username'),
-            (pin, 'SSH fingerprint'),
-          ])
-            Padding(
-              padding: const EdgeInsets.only(bottom: 10),
-              child: TextField(
-                controller: field.$1,
-                enabled: !connecting,
-                decoration: InputDecoration(labelText: field.$2),
-                autocorrect: false,
-                enableSuggestions: false,
-                textCapitalization: TextCapitalization.none,
-              ),
+          if (pendingFingerprint case final String fingerprint) ...[
+            Text(
+              'Approve this phone on your Mac',
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-          const SizedBox(height: 8),
-          Text('On the Mac', style: Theme.of(context).textTheme.titleMedium),
-          const SizedBox(height: 8),
-          const Text(
-            'Check the fingerprint in Terminal, then copy the restricted key to the Mac user’s ~/.ssh/authorized_keys. This preview expects the Turnspan CLI in ~/.local/bin.',
-          ),
-          const SizedBox(height: 8),
-          const SelectableText(
-            'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub',
-          ),
-          FutureBuilder(
-            future: authorization,
-            builder: (context, snapshot) => OutlinedButton.icon(
-              onPressed: snapshot.data == null
-                  ? null
-                  : () async {
-                      await Clipboard.setData(
-                        ClipboardData(text: snapshot.data!),
-                      );
-                      if (context.mounted) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Restricted public key copied'),
-                          ),
-                        );
-                      }
-                    },
-              icon: const Icon(Icons.copy_rounded),
-              label: Text(
-                snapshot.hasError
-                    ? 'Could not create SSH key'
-                    : 'Copy restricted public key',
-              ),
+            const SizedBox(height: 8),
+            SelectableText('Fingerprint ends in $fingerprint'),
+            const SizedBox(height: 10),
+            const LinearProgressIndicator(minHeight: 2),
+            TextButton(
+              onPressed: () => setState(() {
+                pairingAttempt++;
+                connecting = false;
+                pendingFingerprint = null;
+              }),
+              child: const Text('Cancel pairing'),
             ),
-          ),
+          ] else
+            FilledButton.icon(
+              onPressed: connecting ? null : scan,
+              icon: const Icon(Icons.qr_code_scanner_rounded),
+              label: Text(connecting ? 'Connecting…' : 'Scan pairing code'),
+            ),
           if (error != null)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 10),
@@ -466,10 +500,122 @@ class _PairStudioState extends State<PairStudio> {
                 style: TextStyle(color: Theme.of(context).colorScheme.error),
               ),
             ),
-          const SizedBox(height: 12),
-          FilledButton(
-            onPressed: connecting ? null : pair,
-            child: Text(connecting ? 'Connecting…' : 'Connect'),
+          const SizedBox(height: 14),
+          ExpansionTile(
+            title: const Text('Manual setup'),
+            initiallyExpanded: widget.existing != null,
+            children: [
+              for (final field in [
+                (host, 'Tailscale name or IP'),
+                (user, 'Mac username'),
+                (pin, 'SSH fingerprint'),
+              ])
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: TextField(
+                    controller: field.$1,
+                    enabled: !connecting,
+                    decoration: InputDecoration(labelText: field.$2),
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    textCapitalization: TextCapitalization.none,
+                  ),
+                ),
+              const SizedBox(height: 8),
+              Text(
+                'On the Mac',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              const Text(
+                'Check the fingerprint in Terminal, then copy the restricted key to the Mac user’s ~/.ssh/authorized_keys. This preview expects the Turnspan CLI in ~/.local/bin.',
+              ),
+              const SizedBox(height: 8),
+              const SelectableText(
+                'ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub',
+              ),
+              FutureBuilder(
+                future: authorization,
+                builder: (context, snapshot) => OutlinedButton.icon(
+                  onPressed: snapshot.data == null
+                      ? null
+                      : () async {
+                          await Clipboard.setData(
+                            ClipboardData(text: snapshot.data!),
+                          );
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text('Restricted public key copied'),
+                              ),
+                            );
+                          }
+                        },
+                  icon: const Icon(Icons.copy_rounded),
+                  label: Text(
+                    snapshot.hasError
+                        ? 'Could not create SSH key'
+                        : 'Copy restricted public key',
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              FilledButton(
+                onPressed: connecting ? null : pair,
+                child: Text(connecting ? 'Connecting…' : 'Connect'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class PairingScanner extends StatefulWidget {
+  const PairingScanner({super.key});
+
+  @override
+  State<PairingScanner> createState() => _PairingScannerState();
+}
+
+class _PairingScannerState extends State<PairingScanner> {
+  bool scanned = false;
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: const Text('Scan pairing code')),
+    body: SafeArea(
+      child: Column(
+        children: [
+          const Padding(
+            padding: EdgeInsets.all(16),
+            child: Text(
+              'Point the camera at the code shown in Turnspan on your Mac.',
+            ),
+          ),
+          Expanded(
+            child: MobileScanner(
+              errorBuilder: (context, error) => const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text(
+                    'Camera unavailable. Enable camera access in Settings or use Manual setup.',
+                  ),
+                ),
+              ),
+              onDetect: (capture) {
+                if (scanned) return;
+                for (final barcode in capture.barcodes) {
+                  final value = barcode.rawValue;
+                  if (value != null && value.startsWith('turnspan-pair-v1:')) {
+                    scanned = true;
+                    Navigator.pop(context, value);
+                    return;
+                  }
+                }
+              },
+            ),
           ),
         ],
       ),
