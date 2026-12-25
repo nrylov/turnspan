@@ -34,7 +34,7 @@ Prompts, provider commands, and updates to the dashboard run on the selected hos
 
 ## Android and iOS
 
-[Turnspan Mobile](mobile/README.md) is an Android-first companion with a shared iOS target. It connects to the Mac over Tailscale and OpenSSH, reads existing sessions and subscription usage, and sends supported follow-ups. In Turnspan 0.23 or later, use **Pair a phone** in the toolbar to show a QR code and approve your phone.
+[Turnspan Companion](mobile/README.md) supports Android, iOS, Linux, and Windows. It connects to the Mac over Tailscale and OpenSSH, reads existing sessions and subscription usage, and sends supported follow-ups. In Turnspan 0.23 or later, use **Pair a phone** in the toolbar to show a QR code and approve your phone.
 
 ## Compare subscriptions with Analytics
 

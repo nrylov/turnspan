@@ -1,4 +1,4 @@
-name: iOS Simulator
+name: iOS
 on:
   workflow_dispatch:
   push:
@@ -8,7 +8,11 @@ on:
 permissions:
   contents: read
 jobs:
-  simulator:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [simulator, device]
     runs-on: macos-26
     defaults:
       run:
@@ -20,10 +24,19 @@ jobs:
           flutter-version: '3.50.4'
           channel: stable
       - run: flutter pub get --enforce-lockfile
-      - run: flutter build ios --simulator --debug
-      - run: ditto -c -k --keepParent build/ios/iphonesimulator/Runner.app build/Turnspan-iOS-Simulator.zip
+      - if: matrix.target == 'simulator'
+        run: |
+          flutter build ios --simulator --debug
+          ditto -c -k --keepParent build/ios/iphonesimulator/Runner.app build/Turnspan-iOS-Simulator.zip
+      - if: matrix.target == 'device'
+        run: |
+          flutter build ios --release --no-codesign
+          xcrun lipo -verify_arch arm64 build/ios/iphoneos/Runner.app/Runner
+          ditto -c -k --keepParent build/ios/iphoneos/Runner.app build/Turnspan-iOS-Device-Unsigned.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: turnspan-ios-simulator
-          path: mobile/build/Turnspan-iOS-Simulator.zip
+          name: turnspan-ios-${{ matrix.target }}
+          path: |
+            mobile/build/Turnspan-iOS-Simulator.zip
+            mobile/build/Turnspan-iOS-Device-Unsigned.zip
           if-no-files-found: error

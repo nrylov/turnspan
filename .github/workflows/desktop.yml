@@ -1,0 +1,67 @@
+name: Desktop Companion
+on:
+  workflow_dispatch:
+  push:
+    paths: ['mobile/**', '.github/workflows/desktop.yml']
+  pull_request:
+    paths: ['mobile/**', '.github/workflows/desktop.yml']
+permissions:
+  contents: read
+jobs:
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            platform: linux
+          - os: windows-2025
+            platform: windows
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@835556bdbcaad4a6dc140fd68af2662b10a53df4
+        with:
+          flutter-version: '3.50.4'
+          channel: stable
+      - if: matrix.platform == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake ninja-build pkg-config libgtk-3-dev libstdc++-12-dev libsecret-1-dev xvfb
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze
+      - run: flutter test
+      - run: flutter build ${{ matrix.platform }} --release
+      - if: matrix.platform == 'linux'
+        run: |
+          bundle=build/linux/x64/release/bundle
+          ! ldd "$bundle/turnspan" | grep 'not found'
+          set +e
+          xvfb-run -a timeout 12s "$bundle/turnspan"
+          status=$?
+          set -e
+          test "$status" = 124
+          tar -C "$(dirname "$bundle")" --transform 's,^bundle,Turnspan,' -czf build/Turnspan-Linux-x64.tar.gz bundle
+      - if: matrix.platform == 'windows'
+        shell: pwsh
+        run: |
+          $bundle = Resolve-Path 'build/windows/x64/runner/Release'
+          $process = Start-Process (Join-Path $bundle 'turnspan.exe') -WorkingDirectory $bundle -PassThru
+          try {
+            Start-Sleep -Seconds 8
+            if ($process.HasExited) { throw "Turnspan exited with $($process.ExitCode)" }
+          } finally {
+            if (!$process.HasExited) { Stop-Process -Id $process.Id }
+          }
+          Copy-Item $bundle build/Turnspan -Recurse
+          Compress-Archive -Path build/Turnspan -DestinationPath build/Turnspan-Windows-x64.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: turnspan-desktop-${{ matrix.platform }}
+          path: |
+            mobile/build/Turnspan-Linux-x64.tar.gz
+            mobile/build/Turnspan-Windows-x64.zip
+          if-no-files-found: error
