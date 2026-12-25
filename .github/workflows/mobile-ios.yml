@@ -31,7 +31,7 @@ jobs:
       - if: matrix.target == 'device'
         run: |
           flutter build ios --release --no-codesign
-          xcrun lipo -verify_arch arm64 build/ios/iphoneos/Runner.app/Runner
+          xcrun lipo build/ios/iphoneos/Runner.app/Runner -verify_arch arm64
           ditto -c -k --keepParent build/ios/iphoneos/Runner.app build/Turnspan-iOS-Device-Unsigned.zip
       - uses: actions/upload-artifact@v4
         with:
