@@ -82,6 +82,8 @@ public struct Handoff: Codable, Identifiable, Sendable {
     public var directory: String
     public var desktop: Bool
     public var sessionID: String = ""
+    public var isConversation: Bool?
+    public var hostedConversationTurns: Bool?
     public var attachInTerminal: Bool?
     public var claudeBackgroundJob: String?
     public var options: SessionOptions?

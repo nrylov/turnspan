@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import 'connection.dart';
+import 'new_conversation.dart';
 import 'session_data.dart';
 import 'session_directory.dart';
 import 'session_page.dart';
@@ -143,6 +144,37 @@ class _StudioHomeState extends State<StudioHome> {
     if (value != null && mounted) use(value);
   }
 
+  Future<void> newConversation() async {
+    final connection = studio;
+    if (connection == null) return;
+    final accounts = jsonRows(snapshot?['accounts']);
+    final result = await Navigator.of(context).push<Json>(
+      MaterialPageRoute(
+        builder: (_) => NewConversation(studio: connection, accounts: accounts),
+      ),
+    );
+    if (!mounted || studio != connection || result == null) return;
+    final session = result['session'] as Json;
+    final account = accounts.firstWhere(
+      (item) => item['id'] == session['accountID'],
+    );
+    if (result['notice'] case final String notice) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(notice)));
+    }
+    refresh();
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => SessionPage(
+          studio: connection,
+          session: session,
+          accountName: account['name'] as String?,
+          compose: drafts.forSession(session),
+        ),
+      ),
+    );
+  }
+
   @override
   void dispose() {
     drafts.dispose();
@@ -260,6 +292,14 @@ class _StudioHomeState extends State<StudioHome> {
           ],
         ),
         actions: [
+          if (tab == 0 &&
+              snapshot?['canStartConversation'] == true &&
+              jsonRows(snapshot?['accounts']).isNotEmpty)
+            IconButton(
+              tooltip: 'New conversation',
+              onPressed: newConversation,
+              icon: const Icon(Icons.add_comment_outlined),
+            ),
           if (studio != null)
             IconButton(
               tooltip: tab == 0 ? 'Scan for sessions' : 'Recheck usage',

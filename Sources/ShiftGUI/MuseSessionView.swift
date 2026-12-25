@@ -283,7 +283,7 @@ struct MuseSessionView: View {
                     }.frame(maxHeight: 240)
                 }
                 if conversation.canDrive || !conversation.draft.isEmpty || !conversation.images.isEmpty {
-                    SessionComposer(provider: "Muse", draft: $conversation.draft, images: $conversation.images,
+                    SessionComposer(session: conversation.session, draft: $conversation.draft, images: $conversation.images,
                         canAttachImages: true, running: conversation.turnID != nil, submitting: conversation.working,
                         queueLabel: "Queue", stop: { Task { await conversation.interrupt() } },
                         steer: { Task { await conversation.send(steer: true) } },

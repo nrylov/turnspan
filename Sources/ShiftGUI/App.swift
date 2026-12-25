@@ -1037,6 +1037,8 @@ struct DashboardView: View {
             return Sessions.identity(accountID: account.id, reference: saved.sessionID) == recent.id
         }
         var record = recent.handoff(for: account, reference: bookmark?.sessionID)
+        record.isConversation = bookmark?.isConversation
+        record.hostedConversationTurns = bookmark?.hostedConversationTurns
         if let bookmark {
             record.id = bookmark.id
             record.claudeBackgroundJob = bookmark.claudeBackgroundJob

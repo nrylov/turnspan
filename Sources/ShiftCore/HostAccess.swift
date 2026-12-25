@@ -149,6 +149,7 @@ public enum HostOperation: Codable, Sendable {
     case museCanMessage(Account, id: String)
     case museMessage(Account, id: String, text: String)
     case project(String)
+    case conversationWorkspace
     case folder(String)
     case handoff(String)
     case readNotes(String)
@@ -262,14 +263,16 @@ public struct HostAccess: Sendable {
         case .models(let account): return try encoder.encode(AgentModel.available(for: account))
         case .activity(let session):
             let reader = try ActivityReader.connect(session)
-            return try encoder.encode(HostActivity(activity: reader.read(), canReply: reader.reply != nil,
+            return try encoder.encode(HostActivity(activity: reader.read(), canReply: reader.reply != nil || Conversation.usesACP(session),
                                                    queuesReply: reader.reply?.queuesFollowUp))
         case .museActivity(let session, let expandHistory, let knownIntents):
             guard session.account.provider == .muse else { throw DeckError("Choose a Muse session.") }
             let reader = try ActivityReader.connect(session)
             return try encoder.encode(HostActivity(activity: reader.read(expandMuseHistory: expandHistory, knownMuseIntents: knownIntents),
                                                    canReply: reader.reply != nil, queuesReply: reader.reply?.queuesFollowUp))
-        case .reply(let session, let text): try ActivityReader.connect(session).send(text)
+        case .reply(let session, let text):
+            if Conversation.usesACP(session) { try await Conversation.replyACP(session, text: text) }
+            else { try ActivityReader.connect(session).send(text) }
         case .museTerminalOnly(let account, let id):
             return try encoder.encode(MuseClient.isTerminalOnly(account, sessionID: id))
         case .museAttachability(let account, let id):
@@ -278,6 +281,7 @@ public struct HostAccess: Sendable {
             return try encoder.encode(MuseClient.canMessage(account, sessionID: id))
         case .museMessage(let account, let id, let text):
             try await Task.detached { try MuseClient.message(text, account: account, sessionID: id) }.value
+        case .conversationWorkspace: return try encoder.encode(Conversation.workspace(in: store))
         case .project(let path):
             guard let project = WorkspaceProject(path: path), isDirectory(project.path) else {
                 throw DeckError("Choose an existing project folder on the selected Mac.")

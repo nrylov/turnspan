@@ -54,7 +54,7 @@ final class SessionControls: ObservableObject {
     private var isCodex: Bool { session.account.provider == .codex }
 
     var available: Bool {
-        isCodex || [.antigravity, .grok].contains(session.account.provider) && !session.desktop
+        !Conversation.usesACP(session) && (isCodex || [.antigravity, .grok].contains(session.account.provider) && !session.desktop)
     }
 
     var canConnectLive: Bool {
@@ -120,6 +120,10 @@ final class SessionControls: ObservableObject {
                 planNote = nil
                 streamID = nil
                 var parameters: Object = new ? ["cwd": session.directory] : ["threadId": existing, "excludeTurns": true]
+                if new, session.isConversation == true {
+                    parameters["sandbox"] = "read-only"
+                    parameters["approvalPolicy"] = "never"
+                }
                 if new, let options = session.options {
                     if !options.model.isEmpty { parameters["model"] = options.model }
                     if let effort = options.effort { parameters["config"] = ["model_reasoning_effort": effort.rawValue] }
@@ -269,6 +273,12 @@ final class SessionControls: ObservableObject {
         }
         starting = false
         if !isCodex || turnID == nil { working = false }
+    }
+
+    func compact() async {
+        guard let client, isCodex, connected, !working, !starting else { return }
+        do { _ = try await client.request("thread/compact/start", ["threadId": providerID]) }
+        catch { self.error = error.localizedDescription }
     }
 
     func stop() async {

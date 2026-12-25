@@ -16,10 +16,16 @@ public enum MobileHost {
         var error: String?
     }
 
+    private struct StartedConversation: Encodable {
+        let session: Session
+        let notice: String?
+    }
+
     private struct Snapshot: Encodable {
         let host: String
         let accounts: [Subscription]
         let sessions: [Session]
+        let canStartConversation: Bool
     }
 
     private struct Subscription: Encodable {
@@ -29,6 +35,7 @@ public enum MobileHost {
         let plan: String
         let quotas: [Quota]
         let usageError: String?
+        let commands: [SessionCommand]
     }
 
     private struct Session: Encodable {
@@ -38,24 +45,27 @@ public enum MobileHost {
         let project: String
         let updated: Date
         let bookmarked: Bool
+        let isConversation: Bool
 
         init(_ item: Handoff, bookmarked: Bool) {
             accountID = item.account.id
             reference = item.sessionID
             title = String(item.title.prefix(256))
-            project = (item.directory as NSString).lastPathComponent
+            project = item.isConversation == true ? "" : (item.directory as NSString).lastPathComponent
             updated = item.date
             self.bookmarked = bookmarked
+            isConversation = item.isConversation == true
         }
     }
 
-    private struct Conversation: Encodable {
+    private struct ActivityResponse: Encodable {
         let session: Session
         let status: String
         let messages: [SessionMessage]
         let checklist: [SessionChecklistItem]
         let work: [WorkSummary]
         let canReply: Bool
+        let commands: [SessionCommand]
     }
 
     private struct WorkSummary: Encodable {
@@ -108,12 +118,17 @@ public enum MobileHost {
                 }
                 return Subscription(id: account.id, name: account.name, provider: account.provider.name,
                                     plan: deck.detectedPlans?[account.id]?.name ?? account.plan,
-                                    quotas: deck.latest(account.id)?.quotas ?? [], usageError: usageError)
+                                    quotas: deck.latest(account.id)?.quotas ?? [], usageError: usageError,
+                                    commands: SessionCommand.list(for: account.provider, conversation: true))
             }
             return try encoder.encode(Snapshot(host: Host.current().localizedName ?? "Turnspan host",
                                                accounts: accounts, sessions: entries(in: deck).prefix(200).map {
                                                    Session($0.item, bookmarked: $0.bookmarked)
-                                               }))
+                                               }, canStartConversation: true))
+        case "start-conversation":
+            guard let accountID = request.accountID, let text = request.text else { throw DeckError("Choose an account and enter a message.") }
+            let (session, notice) = try await Conversation.start(accountID: accountID, text: text, store: store)
+            return try encoder.encode(StartedConversation(session: Session(session, bookmarked: false), notice: notice))
         case "activity", "reply":
             let deck = try store.read()
             guard let accountID = request.accountID, let reference = request.reference,
@@ -124,13 +139,22 @@ public enum MobileHost {
                       text.utf8.count < 32 * 1024, !text.contains("\0") else {
                     throw DeckError("Enter a follow-up under 32 KB.")
                 }
-                try await Task.detached { try ActivityReader.connect(entry.item).send(text) }.value
+                if let command = SessionCommand.resolve(text, session: entry.item), command.kind != .prompt {
+                    guard command.kind == .compact, text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == command.name else {
+                        throw DeckError("Run \(command.name) in the provider’s own interface.")
+                    }
+                    try await Task.detached { try SessionCommand.compact(entry.item) }.value
+                } else {
+                    let message = SessionCommand.resolve(text, session: entry.item)?.prompt ?? text
+                    if Conversation.usesACP(entry.item) { try await Conversation.replyACP(entry.item, text: message) }
+                    else { try await Task.detached { try ActivityReader.connect(entry.item).send(message) }.value }
+                }
                 return try encoder.encode(true)
             }
-            let result = try await Task.detached { () -> Conversation in
+            let result = try await Task.detached { () -> ActivityResponse in
                 let reader = try ActivityReader.connect(entry.item)
                 let activity = try reader.read()
-                return Conversation(session: Session(entry.item, bookmarked: entry.bookmarked),
+                return ActivityResponse(session: Session(entry.item, bookmarked: entry.bookmarked),
                                     status: activity.status, messages: activity.messages.suffix(90).map {
                                         SessionMessage(id: $0.id, author: $0.author, text: String(decoding: $0.text.utf8.prefix(4_000), as: UTF8.self), date: $0.date)
                                     }, checklist: (activity.checklist ?? []).prefix(24).map {
@@ -138,7 +162,8 @@ public enum MobileHost {
                                     },
                                     work: activity.work.suffix(24).map {
                                         WorkSummary(title: String($0.title.prefix(300)), kind: $0.kind, state: $0.state)
-                                    }, canReply: reader.reply != nil)
+                                    }, canReply: reader.reply != nil || Conversation.usesACP(entry.item),
+                                    commands: SessionCommand.list(for: entry.item.account.provider, conversation: entry.item.isConversation == true))
             }.value
             return try encoder.encode(result)
         default:
@@ -161,7 +186,7 @@ public enum MobileHost {
                 record.date = max(record.date, current.updated ?? record.date)
                 if record.directory.isEmpty { record.directory = current.directory }
             }
-            return (record, true)
+            return (record, record.isConversation != true)
         }
         let discovered = recent.compactMap { item -> (Handoff, Bool)? in
             guard let account = accounts[item.accountID], !item.reference.isEmpty, seen.insert(item.id).inserted else { return nil }

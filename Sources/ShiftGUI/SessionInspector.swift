@@ -98,7 +98,7 @@ struct SessionInspector: View {
                     } else if !demo && !connecting {
                         SessionLinkBadge(title: "Following", icon: "eye")
                     }
-                    Text([session.account.name, session.directory].filter { !$0.isEmpty }.joined(separator: " · "))
+                    Text([session.account.name, session.isConversation == true ? "Conversation" : session.directory].filter { !$0.isEmpty }.joined(separator: " · "))
                         .lineLimit(1).truncationMode(.middle).foregroundStyle(muted).font(.caption)
                 }
             }
@@ -237,17 +237,20 @@ struct SessionInspector: View {
                         }
                     }.frame(maxHeight: 175)
                 }
-                SessionComposer(provider: session.account.provider.name, draft: $controls.draft, images: $controls.images,
+                SessionComposer(session: session, draft: $controls.draft, images: $controls.images,
                     canAttachImages: controls.supportsImages, running: controls.working, submitting: false,
                     stop: controls.working && (session.account.provider != .codex || controls.turnID != nil)
                         ? { Task { await controls.stop() } } : nil,
                     steer: controls.turnID != nil ? { Task { await controls.send(steer: true) } } : nil,
+                    compact: session.account.provider == .codex ? { Task { await controls.compact() } } : nil,
                     send: { Task { await controls.send() } })
             } else if !connecting || controls.available {
                 if reader?.reply != nil || remoteCanReply || !draftEmpty {
                     VStack(alignment: .leading, spacing: 7) {
                         HStack(alignment: .bottom, spacing: 10) {
                             draftEditor()
+                            ComposerCommandPicker(provider: session.account.provider, conversation: session.isConversation == true,
+                                                  draft: $controls.draft)
                             Button(sending ? "Sending…" : queuesFollowUps ? "Queue follow-up" : "Send follow-up") { send() }
                                 .buttonStyle(DeckPrimaryButton())
                                 .keyboardShortcut(.return, modifiers: .command)
@@ -336,6 +339,7 @@ struct SessionInspector: View {
                     let snapshot = try await Task.detached { try source.read() }.value
                     guard !Task.isCancelled else { return }
                     reader = source
+                    remoteCanReply = Conversation.usesACP(session)
                     applySnapshot(snapshot)
                 }
                 checkedAt = .now
@@ -360,6 +364,12 @@ struct SessionInspector: View {
             confirmRetry = true
             return
         }
+        let command = SessionCommand.resolve(controls.draft, session: session)
+        if let command, command.kind != .prompt {
+            problem = "Use \(command.name) in the provider app or CLI."
+            return
+        }
+        let outgoing = command?.prompt ?? controls.draft
         let text = controls.draft
         sending = true
         problem = nil
@@ -367,7 +377,7 @@ struct SessionInspector: View {
         Task {
             defer { sending = false }
             do {
-                try await controls.host.perform(.reply(session, text: text))
+                try await controls.host.perform(.reply(session, text: outgoing))
                 if controls.draft == text { controls.draft = "" }
                 deliveryUnconfirmed = false
                 message = queuesFollowUps ? "Follow-up queued." : "Follow-up sent."

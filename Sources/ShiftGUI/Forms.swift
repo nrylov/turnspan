@@ -39,6 +39,7 @@ final class ComposeDraft: ObservableObject {
     var initialized = false
 
     @Published var showOptions = false
+    @Published var conversation = false
     @Published var role: Role = .implementer
     @Published var author: Provider?
     @Published var title = ""
@@ -125,7 +126,7 @@ struct Compose: View {
         account.map { [.claude, .muse, .codex, .antigravity, .grok].contains($0.provider) } ?? false
     }
 
-    private var inTurnspan: Bool { supportsTurnspan && (draft.surface == "in-app" || draft.surface == "preferred") }
+    private var inTurnspan: Bool { supportsTurnspan && (draft.conversation || draft.surface == "in-app" || draft.surface == "preferred") }
 
     private var usesProfileLauncher: Bool { account?.desktopAppPath?.isEmpty == false }
 
@@ -139,11 +140,13 @@ struct Compose: View {
     private var screenTitle: String {
         if rotating { return "Rotate task" }
         if prior != nil { return "Hand off work" }
+        if draft.conversation { return "New conversation" }
         return leadGoal == nil ? "New session" : "Start a lead session"
     }
 
     private var actionTitle: String {
         if draft.working { return "Opening…" }
+        if draft.conversation { return "Start conversation" }
         if account == nil { return "Start session" }
         if desktop { return account?.provider == .claude ? "Open in Claude Desktop" : "Open in \(account?.provider.name ?? "Desktop")" }
         if !inTurnspan { return "Start in Terminal" }
@@ -178,14 +181,27 @@ struct Compose: View {
                     if let prior {
                         Text("From \(prior.title) · \(prior.account.name)").foregroundStyle(muted)
                     }
-                    ProjectInput(model: model, path: $draft.folder, compact: true).disabled(rotating)
+                    if direct {
+                        Picker("Session mode", selection: $draft.conversation) {
+                            Text("Coding").tag(false)
+                            Text("Conversation").tag(true)
+                        }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 250)
+                    }
+                    if !draft.conversation {
+                        ProjectInput(model: model, path: $draft.folder, compact: true).disabled(rotating)
+                    }
                     composer
                     if desktop, let account {
                         Text(detail(account)).font(.caption).foregroundStyle(muted)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if let error = draft.error { Text(error).foregroundStyle(.orange).font(.callout) }
-                    if draft.showOptions { advancedOptions }
+                    if draft.showOptions {
+                        if draft.conversation, let account {
+                            AgentModelPicker(account: account, demo: model.demo, host: model.host, modelID: $draft.modelID, effort: $draft.effort)
+                                .id(account.id)
+                        } else { advancedOptions }
+                    }
                 }
                 .frame(maxWidth: 720, alignment: .leading)
                 .padding(.horizontal, 28)
@@ -286,7 +302,8 @@ struct Compose: View {
                     .focused($promptFocused)
                     .accessibilityLabel(prior == nil ? "Prompt" : "Next task")
                 if draft.task.isEmpty {
-                    Text(prior == nil ? "Describe what you want to do…" : "What should the next session do?")
+                    Text(draft.conversation ? "Ask a question or start a discussion…" :
+                            prior == nil ? "Describe what you want to do…" : "What should the next session do?")
                         .foregroundStyle(muted)
                         .padding(.leading, 5)
                         .allowsHitTesting(false)
@@ -317,11 +334,14 @@ struct Compose: View {
                 .buttonStyle(.borderless)
                 .help("Model, effort, launch location, and handoff notes")
 
+                if let account {
+                    ComposerCommandPicker(provider: account.provider, conversation: draft.conversation, draft: $draft.task)
+                }
                 Spacer(minLength: 6)
                 Button(actionTitle, systemImage: desktop ? "arrow.up.right" : "arrow.up") { launch() }
                     .buttonStyle(DeckPrimaryButton())
                     .keyboardShortcut(.return, modifiers: .command)
-                    .disabled(account == nil || draft.working || draft.folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    .disabled(account == nil || draft.working || (!draft.conversation && draft.folder.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                               || (!hasPrompt && (direct || !inTurnspan || account?.provider == .claude)))
             }
             .padding(10)
@@ -457,14 +477,22 @@ struct Compose: View {
         let inTurnspan = inTurnspan
         let desktop = desktop
         let clipboard = usesClipboard
-        let prompt = prompt
-        let outgoingPrompt = outgoingPrompt
+        let command = SessionCommand.list(for: account.provider, conversation: draft.conversation).first {
+            prompt.split(whereSeparator: \.isWhitespace).first?.lowercased() == $0.name
+        }
+        let prompt = command?.prompt ?? prompt
+        let outgoingPrompt = command?.prompt ?? outgoingPrompt
         let hasPrompt = hasPrompt
         let title = draft.title
         let task = draft.task
         let role = draft.role
         let folder = draft.folder
         let options = options
+        let conversation = draft.conversation
+        if let command, command.kind != .prompt {
+            draft.error = "Open an existing session or use the command in the provider interface."
+            return
+        }
         draft.working = true
         draft.error = nil
         Task {
@@ -488,12 +516,13 @@ struct Compose: View {
                 let sessionName = name.isEmpty ? (firstWords.isEmpty ? "Untitled session" : firstWords) : name
                 let session: Handoff
                 if inTurnspan {
-                    let project: WorkspaceProject = try await model.host.call(.project(folder))
+                    let project: WorkspaceProject = try await model.host.call(conversation ? .conversationWorkspace : .project(folder))
                     let path = project.path
                     _ = try options.arguments(for: account.provider, prompt: prompt)
                     var record = Handoff(account: account, role: role, title: sessionName, directory: path, desktop: false)
                     record.options = options
-                    let initialMessage = hasPrompt ? outgoingPrompt : ""
+                    record.isConversation = conversation ? true : nil
+                    let initialMessage = conversation ? Conversation.firstMessage(outgoingPrompt) : (hasPrompt ? outgoingPrompt : "")
                     if account.provider == .claude {
                         session = try await model.host.call(.startClaude(record, text: initialMessage))
                     } else if account.provider == .muse {
@@ -511,7 +540,7 @@ struct Compose: View {
                 openedSession = session
                 if clipboard && model.remote == nil { copy(outgoingPrompt) }
                 try await model.write { deck in
-                    deck.remember(session.directory)
+                    if !conversation { deck.remember(session.directory) }
                     if !desktop || !session.sessionID.isEmpty || queuedTask != nil { deck.handoffs.append(session) }
                     if let queuedTask, rotating {
                         try deck.finishRotation(queuedTask.id, token: rotationToken, session: session)

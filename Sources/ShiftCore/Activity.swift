@@ -147,6 +147,7 @@ public struct ActivityReader: Sendable {
 
     public func read(expandMuseHistory: Bool = true, knownMuseIntents: Bool = false) throws -> SessionActivity {
         var result = SessionActivity()
+        let fallback = Conversation.transcript(session)
         result.status = initialStatus ?? result.status
         let source = file.map { path in
             if session.account.provider == .antigravity, path.lastPathComponent == "transcript.jsonl" {
@@ -159,7 +160,10 @@ public struct ActivityReader: Sendable {
             return path
         }
         guard let file = source, FileManager.default.fileExists(atPath: file.path) else {
-            if result.status == "Status unavailable" { result.status = "No local transcript available." }
+            if !fallback.isEmpty {
+                result.messages = fallback
+                result.status = "Ready"
+            } else if result.status == "Status unavailable" { result.status = "No local transcript available." }
             return result
         }
         let rows = try Self.tail(file)
@@ -206,6 +210,14 @@ public struct ActivityReader: Sendable {
             } else {
                 result = Self.parseGrokHistory(rows)
                 result.status = "Saved session"
+            }
+        }
+        if result.messages.count < fallback.count { result.messages = fallback }
+        if session.isConversation == true {
+            let prefix = Conversation.instruction + "\n\n"
+            result.messages = result.messages.map { message in
+                guard message.author == "You", message.text.hasPrefix(prefix) else { return message }
+                return SessionMessage(id: message.id, author: message.author, text: String(message.text.dropFirst(prefix.count)), date: message.date)
             }
         }
         return result

@@ -4,6 +4,10 @@ The companion for Android, iOS, Linux, and Windows connects to an existing Turns
 
 Search sessions by title, project, or account, or use the filters beside search. Saved sessions and conversations with unsent drafts appear at the top. Drafts stay available while Turnspan is running, including when you leave a conversation. If delivery was unconfirmed, check the conversation before retrying.
 
+## Start a conversation
+
+With Turnspan 0.24 or newer on the Mac, choose **New conversation** in the Sessions toolbar. Select a signed-in account and send your first message. Use the command button or type `/` to see prompts and native command suggestions for that provider. Commands marked **Copy for provider** run in the provider interface.
+
 ## Pair a phone
 
 1. Connect the Mac and phone to the same Tailscale network. On the Mac, enable **System Settings → General → Sharing → Remote Login** and allow your Mac user.

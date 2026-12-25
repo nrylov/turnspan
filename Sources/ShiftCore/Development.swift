@@ -185,7 +185,8 @@ extension Deck {
 
     public var recentProjects: [WorkspaceProject] {
         let seenPaths = handoffs.reversed().map(\.directory) + Sessions.sorted(recentSessions?.values.flatMap { $0 } ?? []).map(\.directory)
-        var seen = Set((addedProjects ?? []).map(\.path))
+        let conversations = handoffs.filter { $0.isConversation == true }.compactMap { WorkspaceProject(path: $0.directory)?.path }
+        var seen = Set((addedProjects ?? []).map(\.path) + conversations)
         return ((savedProjects ?? []) + seenPaths.compactMap(WorkspaceProject.init(path:)))
             .filter { seen.insert($0.path).inserted }
     }

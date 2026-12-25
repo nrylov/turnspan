@@ -23,6 +23,7 @@ class FixtureConnection implements StudioConnection {
   Object? failure;
   int attempts = 0;
   bool canReply = true;
+  List<Json> commands = [];
   List<Json> messages = [
     {'id': '1', 'author': 'Claude', 'text': 'Fixture reply'},
   ];
@@ -35,6 +36,7 @@ class FixtureConnection implements StudioConnection {
     'status': 'Working in Claude Code',
     'canReply': canReply,
     'messages': messages,
+    'commands': commands,
   };
 
   @override
@@ -207,6 +209,40 @@ void main() {
     }
     expect(readable['A readable reply.']!.fontSize, greaterThanOrEqualTo(16));
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    draft.dispose();
+  });
+
+  testWidgets('slash suggestions insert a prompt without sending', (
+    tester,
+  ) async {
+    final draft = SessionDraft();
+    final connection = FixtureConnection()
+      ..commands = [
+        {
+          'name': '/summarize',
+          'detail': 'Summarize this conversation',
+          'kind': 'prompt',
+          'prompt': 'Summarize the key points.',
+        },
+        {'name': '/model', 'detail': 'Choose a model', 'kind': 'native'},
+      ];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SessionPage(studio: connection, session: session, compose: draft),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), '/su');
+    await tester.pump();
+    expect(find.text('/model'), findsNothing);
+    await tester.tap(find.text('/summarize'));
+    await tester.pump();
+    expect(draft.text, 'Summarize the key points.');
+    expect(connection.attempts, 0);
+    await tester.tap(find.byTooltip('Send follow-up'));
+    await tester.pumpAndSettle();
+    expect(connection.attempts, 1);
     await tester.pumpWidget(const SizedBox());
     draft.dispose();
   });

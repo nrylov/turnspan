@@ -6,6 +6,7 @@ import 'package:flutter/material.dart' as material;
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'command_picker.dart';
 import 'connection.dart';
 import 'session_data.dart';
 
@@ -39,6 +40,10 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
   Timer? timer;
 
   bool get canSend => connectionError == null && activity?['canReply'] == true;
+  List<Json> get commands => jsonRows(activity?['commands']);
+  bool get canCompact => canSend && !sending && !compacting;
+  bool compacting = false;
+
   bool get sending => widget.compose.state == FollowUpState.sending;
 
   @override
@@ -108,8 +113,44 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> selectCommand(Json command) async {
+    if (command['prompt'] case final String text) {
+      widget.compose.edit(text);
+      return;
+    }
+    if (command['kind'] == 'compact' && canCompact) {
+      setState(() => compacting = true);
+      if (commandQuery(draft.text) != null) widget.compose.edit('');
+      try {
+        await widget.studio.reply(widget.session, command['name'] as String);
+        if (mounted) await refresh();
+      } catch (issue) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(issue.toString())));
+        }
+      } finally {
+        if (mounted) setState(() => compacting = false);
+      }
+      return;
+    }
+    if (commandQuery(draft.text) != null) widget.compose.edit('');
+    await copyProviderCommand(context, command);
+  }
+
   Future<void> send() async {
-    if (!canSend || sending || draft.text.trim().isEmpty) return;
+    if (!canSend || sending || compacting || draft.text.trim().isEmpty) return;
+    final word = draft.text.trim().split(RegExp(r'\s+')).first.toLowerCase();
+    final command = commands.where((item) => item['name'] == word).firstOrNull;
+    if (command != null) {
+      if (command['kind'] != 'prompt') {
+        await selectCommand(command);
+        return;
+      }
+      if (command['prompt'] case final String prompt) {
+        widget.compose.edit(prompt);
+      }
+    }
     final retry = widget.compose.state == FollowUpState.unconfirmed;
     if (retry) {
       final confirm = await showDialog<bool>(
@@ -159,7 +200,9 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
     final work = jsonRows(data?['work']);
     final metadata = [
       widget.accountName,
-      widget.session['project'],
+      widget.session['isConversation'] == true
+          ? 'Conversation'
+          : widget.session['project'],
     ].whereType<String>().where((part) => part.isNotEmpty).join(' · ');
 
     return Scaffold(
@@ -182,6 +225,19 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
           ],
         ),
         actions: [
+          if (!canSend && commands.isNotEmpty && draft.text.isEmpty)
+            IconButton(
+              tooltip: 'Commands',
+              icon: const Icon(Icons.bolt_outlined),
+              onPressed: () async {
+                final result = await showCommandPicker(
+                  context,
+                  commands.where((item) => item['kind'] != 'prompt').toList(),
+                  canCompact: false,
+                );
+                if (mounted && result != null) await selectCommand(result);
+              },
+            ),
           if (checklist.isNotEmpty || work.isNotEmpty)
             IconButton(
               icon: const Icon(Icons.checklist_rounded),
@@ -270,12 +326,36 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
                     ? 'Draft kept'
                     : null,
               ),
+            if (canSend && !sending && !compacting)
+              CommandSuggestions(
+                draft: draft.text,
+                commands: commands,
+                canCompact: canCompact,
+                onSelect: selectCommand,
+              ),
             if (canSend || sending || draft.text.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 6, 14, 10),
                 child: Row(
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
+                    if (commands.isNotEmpty)
+                      IconButton(
+                        tooltip: 'Commands',
+                        icon: const Icon(Icons.bolt_outlined),
+                        onPressed: sending || compacting
+                            ? null
+                            : () async {
+                                final result = await showCommandPicker(
+                                  context,
+                                  commands,
+                                  canCompact: canCompact,
+                                );
+                                if (mounted && result != null) {
+                                  await selectCommand(result);
+                                }
+                              },
+                      ),
                     Expanded(
                       child: TextField(
                         controller: draft,
@@ -295,7 +375,10 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
                     IconButton.filled(
                       tooltip: 'Send follow-up',
                       onPressed:
-                          !canSend || sending || draft.text.trim().isEmpty
+                          !canSend ||
+                              sending ||
+                              compacting ||
+                              draft.text.trim().isEmpty
                           ? null
                           : send,
                       icon: const Icon(Icons.arrow_upward_rounded),

@@ -924,6 +924,58 @@ struct ShiftCoreTests {
         check(forbidden["error"] != nil)
         let notOwned = try await call(["version": 1, "action": "activity", "accountID": hidden.id, "reference": saved.sessionID])
         check(notOwned["error"] != nil)
+        let deniedStart = try await call(["version": 1, "action": "start-conversation", "accountID": hidden.id, "text": "Hello"])
+        check(deniedStart["error"] != nil)
+        let fixture = root.appending(path: "fixture-ACP")
+        try #"""
+        #!/usr/bin/env python3
+        import json, sys
+        session_id = "00000000-0000-4000-8000-000000000099"
+        def emit(value):
+            print(json.dumps(value), flush=True)
+        for line in sys.stdin:
+            request = json.loads(line)
+            method = request["method"]
+            result = {}
+            if method == "initialize":
+                result = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}
+            if method == "session/new":
+                assert request["params"]["cwd"].split("/")[-2] == "Conversations"
+                result = {"sessionId": session_id}
+            if method == "session/prompt":
+                emit({"jsonrpc": "2.0", "method": "session/update", "params": {
+                    "sessionId": session_id, "update": {"sessionUpdate": "agent_message_chunk",
+                    "content": {"type": "text", "text": "A native reply."}}
+                }})
+                result = {"stopReason": "end_turn"}
+            emit({"jsonrpc": "2.0", "id": request["id"], "result": result})
+        """#.write(to: fixture, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: fixture.path)
+        var grok = Account.standard(.grok)
+        grok.binary = fixture.path
+        grok.enabled = true
+        try store.update { $0.accounts.append(grok) }
+        func value(_ args: [String: Any]) async throws -> [String: Any] {
+            let result = try await call(args.merging(["version": 1]) { _, new in new })
+            if let error = result["error"] as? String { throw DeckError(error) }
+            let data = try unwrap(Data(base64Encoded: result["value"] as? String ?? ""))
+            return try unwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        }
+        let started = try await value(["action": "start-conversation", "accountID": grok.id, "text": "A regular chat", "directory": "/"])
+        let record = try unwrap(started["session"] as? [String: Any])
+        let ref = try unwrap(record["reference"] as? String)
+        check(record["isConversation"] as? Bool == true)
+        equal(record["project"] as? String, "")
+        let reply = try await call(["version": 1, "action": "reply", "accountID": grok.id, "reference": ref, "text": "And another question?"])
+        check(reply["value"] != nil)
+        let activity = try await value(["action": "activity", "accountID": grok.id, "reference": ref])
+        let messages = try unwrap(activity["messages"] as? [[String: Any]])
+        equal(messages.compactMap { $0["text"] as? String }, ["A regular chat", "A native reply.", "And another question?", "A native reply."])
+        let commands = try unwrap(activity["commands"] as? [[String: Any]])
+        check(commands.contains { $0["name"] as? String == "/usage" && $0["kind"] as? String == "native" })
+        check(commands.contains { $0["name"] as? String == "/brainstorm" && $0["kind"] as? String == "prompt" })
+        let deck = try store.read()
+        check(!deck.recentProjects.contains { $0.path.contains("/Conversations/") })
         let incompatible = try await call(["version": 2, "action": "snapshot"])
         check(incompatible["error"] != nil)
     }

@@ -199,6 +199,13 @@ class SSHStudio implements StudioConnection {
   Future<Json> snapshot({bool scan = false}) async =>
       await _request({'action': scan ? 'scan' : 'snapshot'}) as Json;
 
+  Future<Json> startConversation(String accountID, String text) async =>
+      await _request({
+        'action': 'start-conversation',
+        'accountID': accountID,
+        'text': text,
+      }, responseTimeout: const Duration(seconds: 120)) as Json;
+
   Future<Json> refreshUsage() async =>
       await _request({'action': 'refresh-usage'}) as Json;
 
@@ -209,7 +216,13 @@ class SSHStudio implements StudioConnection {
   @override
   Future<void> reply(Json session, String text) async {
     final request = _sessionRequest('reply', session)..['text'] = text;
-    if (await _request(request) != true) {
+    if (await _request(
+          request,
+          responseTimeout: Duration(
+            seconds: session['isConversation'] == true ? 120 : 32,
+          ),
+        ) !=
+        true) {
       throw const StudioException('The Mac did not confirm the follow-up.');
     }
   }
@@ -220,7 +233,11 @@ class SSHStudio implements StudioConnection {
     'reference': session['reference'],
   };
 
-  Future<Object?> _request(Json request, {SSHKeyPair? invitation}) async {
+  Future<Object?> _request(
+    Json request, {
+    SSHKeyPair? invitation,
+    Duration responseTimeout = const Duration(seconds: 55),
+  }) async {
     const connectTimeout = Duration(seconds: 8);
     final identity = invitation ?? await keys.identity();
     final SSHSocket socket;
@@ -253,10 +270,7 @@ class SSHStudio implements StudioConnection {
     // Preserve the request error even when the same disconnect also closes the client.
     unawaited(client.done.catchError((Object _) {}));
     try {
-      final bytes = await _exchange(
-        client,
-        request,
-      ).timeout(Duration(seconds: request['action'] == 'reply' ? 32 : 55));
+      final bytes = await _exchange(client, request).timeout(responseTimeout);
       return decodeResponse(bytes);
     } on StudioException {
       rethrow;
@@ -269,6 +283,7 @@ class SSHStudio implements StudioConnection {
       final message = switch (request['action']) {
         'pair' when verified =>
           'The invitation is unavailable. Show a new pairing code on the Mac.',
+        'start-conversation' => 'The Mac did not confirm the launch. Refresh sessions before starting again.',
         'reply' =>
           'Delivery was not confirmed. Check the conversation before retrying.',
         _ when verified => 'The Mac did not respond. Check that the phone’s key is authorized for Turnspan.',

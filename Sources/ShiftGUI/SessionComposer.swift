@@ -37,7 +37,8 @@ struct SessionImage: Identifiable, Equatable {
 }
 
 struct SessionComposer: View {
-    let provider: String
+    let session: Handoff
+    private var provider: String { session.account.provider.name }
     @Binding var draft: String
     @Binding var images: [SessionImage]
     let canAttachImages: Bool
@@ -46,6 +47,7 @@ struct SessionComposer: View {
     var queueLabel: String?
     var stop: (() -> Void)?
     var steer: (() -> Void)?
+    var compact: (() -> Void)?
     let send: () -> Void
     @State private var attachmentError: String?
 
@@ -81,6 +83,8 @@ struct SessionComposer: View {
                 .frame(minHeight: 58, idealHeight: 74, maxHeight: 112)
 
             HStack(spacing: 8) {
+                ComposerCommandPicker(provider: session.account.provider, conversation: session.isConversation == true,
+                                      draft: $draft, compact: running ? nil : compact)
                 if canAttachImages {
                     Button { attach() } label: { Label("Attach image", systemImage: "paperclip") }
                         .buttonStyle(.borderless).foregroundStyle(muted)
@@ -89,9 +93,9 @@ struct SessionComposer: View {
                 Spacer()
                 if running, let stop { Button("Stop", action: stop) }
                 if running, let steer {
-                    Button("Steer", action: steer).disabled(submitting || !hasInput)
+                    Button("Steer") { submit(steer) }.disabled(submitting || !hasInput)
                 }
-                Button(running ? queueLabel ?? "Send" : "Send", action: send)
+                Button(running ? queueLabel ?? "Send" : "Send") { submit(send) }
                     .buttonStyle(DeckPrimaryButton()).keyboardShortcut(.return, modifiers: .command)
                     .disabled(submitting || !hasInput || (running && queueLabel == nil))
             }
@@ -101,6 +105,23 @@ struct SessionComposer: View {
         .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(rule).allowsHitTesting(false))
         .frame(maxWidth: 800)
         .frame(maxWidth: .infinity)
+    }
+
+    private func submit(_ action: () -> Void) {
+        if let command = SessionCommand.resolve(draft, session: session) {
+            switch command.kind {
+            case .prompt: draft = command.prompt ?? draft
+            case .compact where compact != nil && !running && SessionCommand.query(draft) == command.name:
+                draft = ""
+                compact?()
+                return
+            case .native, .compact:
+                attachmentError = "Use \(command.name) in the provider app or CLI."
+                return
+            }
+        }
+        attachmentError = nil
+        action()
     }
 
     private func attach() {

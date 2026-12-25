@@ -44,7 +44,7 @@ enum ClaudeBackground {
         let account = record.account
         let binary = try Commands.binary(account)
         let options = try (record.options ?? .init()).arguments(for: .claude, prompt: prompt)
-        let arguments = ["--bg", "--name", record.title] + options
+        let arguments = ["--bg", "--name", record.title] + (record.isConversation == true ? ["--tools", ""] : []) + options
         let directory = URL(fileURLWithPath: project.path, isDirectory: true)
         let output = try Commands.run(binary, arguments, account: account, directory: directory,
                                       timeout: 35, acceptOutputOnError: true, includeStderr: true)

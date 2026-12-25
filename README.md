@@ -36,6 +36,13 @@ Prompts, provider commands, and updates to the dashboard run on the selected hos
 
 [Turnspan Companion](mobile/README.md) supports Android, iOS, Linux, and Windows. It connects to the Mac over Tailscale and OpenSSH, reads existing sessions and subscription usage, and sends supported follow-ups. In Turnspan 0.23 or later, use **Pair a phone** in the toolbar to show a QR code and approve your phone.
 
+## Conversations and commands
+
+On macOS, choose **New session → Conversation**. In the companion app, choose **New conversation** in the Sessions toolbar. Conversation mode starts the selected native agent on the Mac in its own workspace. It uses that account’s existing sign-in and history follows the provider session. Repositories are selected in **Coding** mode.
+
+Use the command button or type `/` in a composer to see suggestions for the provider and session mode. Prompt shortcuts insert text for you to review. Codex `/compact` runs from Turnspan on a connected thread. Commands marked **Copy for provider** run in the provider’s interface. The lists are a curated starting point. Use the native help menu for commands and skills specific to your installation.
+
+
 ## Compare subscriptions with Analytics
 
 Open **Analytics** on either Mac and choose 7, 30, or 90 days. **Plan costs** stores the monthly USD amount you enter for each account. **Work per $100** divides each selected activity count by the current monthly cost prorated across the period. Cost is approximate when a plan changes mid-period.
