@@ -1,5 +1,9 @@
 import 'dart:async';
 
+// Markdown renders SDK Material selectable text.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' as material;
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:turnspan_mobile/connection.dart';
@@ -19,6 +23,9 @@ class FixtureConnection implements StudioConnection {
   Object? failure;
   int attempts = 0;
   bool canReply = true;
+  List<Json> messages = [
+    {'id': '1', 'author': 'Claude', 'text': 'Fixture reply'},
+  ];
 
   @override
   Future<Json> snapshot({bool scan = false}) async => {};
@@ -27,9 +34,7 @@ class FixtureConnection implements StudioConnection {
   Future<Json> activity(Json session) async => {
     'status': 'Working in Claude Code',
     'canReply': canReply,
-    'messages': [
-      {'id': '1', 'author': 'Claude', 'text': 'Fixture reply'},
-    ],
+    'messages': messages,
   };
 
   @override
@@ -117,6 +122,93 @@ void main() {
     await show();
     expect(find.text('An unfinished message'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('dark transcripts render readable text at larger phone sizes', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    const background = Color(0xff121719);
+    final colors = ColorScheme.fromSeed(
+      seedColor: const Color(0xff83ebbf),
+      brightness: Brightness.dark,
+      surface: background,
+    );
+    final draft = SessionDraft();
+    final connection = FixtureConnection()
+      ..messages = [
+        {
+          'id': '1',
+          'author': 'Muse',
+          'text':
+              '## Summary\n\nA readable reply.\n\n1. First answer\n\n'
+              '> A note\n\n```text\nCommand output\n```',
+        },
+      ];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(
+          colorScheme: colors,
+          scaffoldBackgroundColor: background,
+        ),
+        home: MediaQuery(
+          data: const MediaQueryData(
+            size: Size(360, 780),
+            textScaler: TextScaler.linear(1.4),
+          ),
+          child: SessionPage(
+            studio: connection,
+            session: session,
+            compose: draft,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final readable = <String, TextStyle>{};
+    void readSpan(InlineSpan span, TextStyle inherited) {
+      if (span is! TextSpan) return;
+      final style = inherited.merge(span.style);
+      if (span.text?.trim() case final String text when text.isNotEmpty) {
+        readable[text] = style;
+      }
+      for (final child in span.children ?? const <InlineSpan>[]) {
+        readSpan(child, style);
+      }
+    }
+
+    for (final text in tester.widgetList<material.SelectableText>(
+      find.descendant(
+        of: find.byType(MarkdownBody),
+        matching: find.byType(material.SelectableText),
+      ),
+    )) {
+      readSpan(text.textSpan!, text.style ?? const TextStyle());
+    }
+    for (final phrase in [
+      'Summary',
+      'A readable reply.',
+      'First answer',
+      'A note',
+      'Command output',
+    ]) {
+      final style = readable[phrase];
+      expect(style, isNotNull, reason: phrase);
+      final foreground = style!.color!.computeLuminance();
+      final backdrop = (style.backgroundColor ?? background).computeLuminance();
+      expect(
+        (foreground + 0.05) / (backdrop + 0.05),
+        greaterThan(4.5),
+        reason: phrase,
+      );
+    }
+    expect(readable['A readable reply.']!.fontSize, greaterThanOrEqualTo(16));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+    draft.dispose();
   });
 
   testWidgets('saved and draft sessions appear once on a narrow screen', (

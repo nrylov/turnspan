@@ -19,11 +19,16 @@ class Turnspan extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final colors = ColorScheme.fromSeed(
-      seedColor: mint,
-      brightness: Brightness.dark,
-      surface: background,
-    ).copyWith(primary: mint);
+    final colors =
+        ColorScheme.fromSeed(
+          seedColor: mint,
+          brightness: Brightness.dark,
+          surface: background,
+        ).copyWith(
+          primary: mint,
+          onSurface: const Color(0xffedf3f1),
+          onSurfaceVariant: const Color(0xffb9c8c3),
+        );
     return MaterialApp(
       title: 'Turnspan',
       debugShowCheckedModeBanner: false,

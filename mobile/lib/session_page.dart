@@ -1,5 +1,8 @@
 import 'dart:async';
 
+// flutter_markdown_plus still uses the SDK Material widgets and theme.
+// ignore: deprecated_member_use
+import 'package:flutter/material.dart' as material;
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -222,7 +225,7 @@ class _SessionPageState extends State<SessionPage> with WidgetsBindingObserver {
                     child: ListView.builder(
                       controller: scroll,
                       physics: const AlwaysScrollableScrollPhysics(),
-                      padding: const EdgeInsets.fromLTRB(18, 8, 18, 16),
+                      padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
                       itemCount: messages.isEmpty && data != null
                           ? 1
                           : messages.length,
@@ -356,36 +359,113 @@ class _MessageBubble extends StatelessWidget {
   Widget build(BuildContext context) {
     final author = message['author'] as String;
     final user = author == 'You' || author == 'User';
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     return Align(
       alignment: user ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
         margin: const EdgeInsets.only(bottom: 14),
         constraints: BoxConstraints(
-          maxWidth: user ? MediaQuery.sizeOf(context).width * 0.78 : 680,
+          maxWidth: user ? MediaQuery.sizeOf(context).width * 0.82 : 680,
         ),
         padding: user
             ? const EdgeInsets.all(12)
             : const EdgeInsets.symmetric(vertical: 5),
         decoration: user
             ? BoxDecoration(
-                color: Theme.of(context).colorScheme.primary
-                    .withValues(alpha: 0.09),
+                color: colors.surfaceContainer,
                 borderRadius: BorderRadius.circular(16),
               )
             : null,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(author, style: Theme.of(context).textTheme.labelMedium),
-            const SizedBox(height: 5),
-            MarkdownBody(
-              data: message['text'] as String,
-              selectable: true,
-              imageBuilder: (_, _, alt) =>
-                  Text(alt?.isNotEmpty == true ? alt! : 'Image'),
+            Text(
+              user ? 'You' : author,
+              style: theme.textTheme.labelLarge?.copyWith(
+                color: user ? colors.onSurfaceVariant : colors.primary,
+                fontWeight: FontWeight.w600,
+              ),
             ),
+            const SizedBox(height: 6),
+            _TranscriptMarkdown(text: message['text'] as String),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _TranscriptMarkdown extends StatelessWidget {
+  const _TranscriptMarkdown({required this.text});
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final body = theme.textTheme.bodyLarge!.copyWith(
+      color: colors.onSurface,
+      fontSize: 16,
+      height: 1.55,
+    );
+    // The Markdown package uses Flutter Material's Theme, which is separate
+    // from the Material UI theme used by Turnspan.
+    final markdownTheme = material.ThemeData.from(
+      colorScheme: material.ColorScheme.fromSeed(
+        seedColor: colors.primary,
+        brightness: theme.brightness,
+        primary: colors.primary,
+        surface: colors.surface,
+        onSurface: colors.onSurface,
+        surfaceContainerHighest: colors.surfaceContainerHighest,
+        outlineVariant: colors.outlineVariant,
+      ),
+    ).copyWith(textTheme: material.TextTheme(bodyMedium: body));
+    final heading = body.copyWith(fontSize: 19, fontWeight: FontWeight.w700);
+    final code = body.copyWith(
+      fontFamily: 'monospace',
+      fontSize: 14,
+      backgroundColor: colors.surfaceContainerHighest,
+    );
+    final codeSurface = BoxDecoration(
+      color: colors.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(10),
+    );
+    return material.Theme(
+      data: markdownTheme,
+      child: MarkdownBody(
+        data: text,
+        selectable: true,
+        styleSheet: MarkdownStyleSheet.fromTheme(markdownTheme).copyWith(
+          p: body,
+          a: TextStyle(color: colors.primary),
+          code: code,
+          h1: heading.copyWith(fontSize: 22),
+          h2: heading.copyWith(fontSize: 20),
+          h3: heading,
+          h4: body.copyWith(fontWeight: FontWeight.w700),
+          h5: body.copyWith(fontWeight: FontWeight.w700),
+          h6: body.copyWith(fontWeight: FontWeight.w700),
+          listBullet: body,
+          blockquote: body,
+          tableHead: body.copyWith(fontWeight: FontWeight.w700),
+          tableBody: body,
+          blockSpacing: 10,
+          listIndent: 22,
+          tableCellsPadding: const EdgeInsets.symmetric(
+            horizontal: 8,
+            vertical: 6,
+          ),
+          codeblockPadding: const EdgeInsets.all(12),
+          codeblockDecoration: codeSurface,
+          blockquoteDecoration: codeSurface.copyWith(
+            border: Border(left: BorderSide(color: colors.primary, width: 3)),
+          ),
+        ),
+        imageBuilder: (_, _, alt) =>
+            Text(alt?.isNotEmpty == true ? alt! : 'Image', style: body),
       ),
     );
   }
