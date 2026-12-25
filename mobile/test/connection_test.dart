@@ -30,8 +30,10 @@ void main() {
     'pairing reuses a device key and exports only a restricted public entry',
     () async {
       FlutterSecureStorage.setMockInitialValues({});
-      final first = await PairingStore().authorization();
-      final second = await PairingStore().authorization();
+      final first = await PairingStore(checkLinuxKeyring: false)
+          .authorization();
+      final second = await PairingStore(checkLinuxKeyring: false)
+          .authorization();
       expect(second, first);
       expect(
         first,
@@ -46,9 +48,9 @@ void main() {
 
   test('a QR invitation is separate from the phone’s permanent key', () async {
     FlutterSecureStorage.setMockInitialValues({});
-    final invitation = await PairingStore().identity();
+    final invitation = await PairingStore(checkLinuxKeyring: false).identity();
     FlutterSecureStorage.setMockInitialValues({});
-    final phone = await PairingStore().identity();
+    final phone = await PairingStore(checkLinuxKeyring: false).identity();
     final payload = jsonEncode({
       'host': 'studio.example.ts.net',
       'username': 'macuser',

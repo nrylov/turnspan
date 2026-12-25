@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:dartssh2/dartssh2.dart';
@@ -97,9 +98,15 @@ class PairingStore {
   static const _studio = 'turnspan-studio-v1';
   Future<SSHKeyPair>? _identity;
 
+  PairingStore({bool? checkLinuxKeyring})
+    : _needsLinuxKeyring = checkLinuxKeyring ?? Platform.isLinux;
+
+  final bool _needsLinuxKeyring;
+
   Future<SSHKeyPair> identity() => _identity ??= _loadOrCreate();
 
   Future<SSHKeyPair> _loadOrCreate() async {
+    await _checkLinuxKeyring();
     final saved = await _storage.read(key: _key);
     if (saved != null) return SSHKeyPair.fromPem(saved).single;
     final key = SigningKey.generate();
@@ -119,6 +126,7 @@ class PairingStore {
   }
 
   Future<StudioSettings?> read() async {
+    await _checkLinuxKeyring();
     final raw = await _storage.read(key: _studio);
     if (raw == null) return null;
     final value = jsonDecode(raw) as Json;
@@ -129,8 +137,37 @@ class PairingStore {
     );
   }
 
-  Future<void> save(StudioSettings settings) =>
-      _storage.write(key: _studio, value: jsonEncode(settings.json));
+  Future<void> save(StudioSettings settings) async {
+    await _checkLinuxKeyring();
+    await _storage.write(key: _studio, value: jsonEncode(settings.json));
+  }
+
+  Future<void> _checkLinuxKeyring() async {
+    if (!_needsLinuxKeyring) return;
+    try {
+      // Offer recovery before opening the native storage plugin on desktops
+      // without a Secret Service provider.
+      final probe = await Process.run('gdbus', [
+        'call',
+        '--session',
+        '--timeout',
+        '3',
+        '--dest',
+        'org.freedesktop.secrets',
+        '--object-path',
+        '/org/freedesktop/secrets',
+        '--method',
+        'org.freedesktop.Secret.Service.ReadAlias',
+        'default',
+      ]);
+      if (probe.exitCode == 0) return;
+    } on ProcessException {
+      // A minimal desktop may be missing the D-Bus tool as well.
+    }
+    throw const StudioException(
+      'Start and unlock your desktop’s Secret Service keyring, then reopen Turnspan.',
+    );
+  }
 }
 
 abstract interface class StudioConnection {

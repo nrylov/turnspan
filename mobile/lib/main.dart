@@ -81,11 +81,13 @@ class _StudioHomeState extends State<StudioHome> {
       } else {
         use(saved);
       }
-    } catch (_) {
+    } catch (issue) {
       if (mounted) {
         setState(() {
           loading = false;
-          error = 'Could not read the saved connection. Pair the Mac again.';
+          error = issue is StudioException
+              ? issue.toString()
+              : 'Could not read the saved connection. Pair the Mac again.';
         });
       }
     }

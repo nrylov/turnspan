@@ -15,7 +15,7 @@ The code expires after five minutes. To revoke a paired phone, remove its matchi
 
 ## Connect from Linux or Windows
 
-Download the x64 companion for your platform from [Releases](https://github.com/nrylov/turnspan/releases) and extract the entire archive. On Windows, launch `Turnspan/turnspan.exe` with the x64 Microsoft Visual C++ runtime installed. On Linux, run `Turnspan/turnspan` from a graphical session. The Linux build targets Ubuntu 24.04 with GTK 3, libsecret, and an unlocked Secret Service keyring.
+Download the x64 companion for your platform from [Releases](https://github.com/nrylov/turnspan/releases) and extract the entire archive. On Windows, launch `Turnspan/turnspan.exe` with the x64 Microsoft Visual C++ runtime installed. On Linux, run `Turnspan/turnspan` from a graphical session. The Linux build targets Ubuntu 24.04 with GTK 3, libsecret, the `gdbus` utility, and an unlocked Secret Service keyring.
 
 Connect through Tailscale and select **Pair a Mac**. The desktop builds show the manual setup form immediately.
 
